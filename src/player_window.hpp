@@ -1,6 +1,7 @@
 #pragma once
 
 #include "mpv_engine.hpp"
+#include "torrent_engine.hpp"
 #include "webview_host.hpp"
 #include "win_common.hpp"
 
@@ -35,6 +36,8 @@ class PlayerWindow {
   void set_pinned(bool pinned);
   void open_file_dialog();
   void open_subtitle_dialog();
+  void open_files_or_torrents(const std::vector<std::wstring>& paths);
+  void open_url_or_magnet(std::string_view url);
   void handle_ui_message(const nlohmann::json& msg);
   LRESULT hit_test_resize_edge(POINT client_pt) const;
 
@@ -44,7 +47,11 @@ class PlayerWindow {
   HWND overlay_hwnd_ = nullptr;
 
   MpvEngine mpv_;
+  TorrentEngine torrent_;
   WebViewHost webview_;
+
+  std::vector<std::wstring> pending_torrent_subtitles_;
+  bool torrent_stream_loaded_ = false;
 
   bool pinned_ = false;
   bool fullscreen_ = false;

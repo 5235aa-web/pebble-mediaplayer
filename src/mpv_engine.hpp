@@ -68,6 +68,7 @@ class MpvEngine {
     std::function<void(std::string_view title, std::string_view hdr_label, double duration,
                        const std::vector<ChapterItem>&)> on_file_ready;
     std::function<void(std::string_view text)> on_osd;
+    std::function<void(std::string_view uri_or_path)> on_torrent_requested;
   };
 
   MpvEngine() = default;
@@ -84,6 +85,10 @@ class MpvEngine {
 
   void load_files(const std::vector<std::wstring>& paths, bool replace = true);
   void load_url(std::string_view url);
+  void load_stream(std::string_view stream_url, std::string_view display_title,
+                   std::string_view playlist_source_uri = {}, std::string_view playlist_meta = "STREAM");
+  void stop_playback();
+  [[nodiscard]] static bool is_subtitle_file(const std::filesystem::path& p);
   void play_playlist_index(int index);
   void remove_playlist_item(int index);
   void clear_playlist();

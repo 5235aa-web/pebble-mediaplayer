@@ -167,7 +167,13 @@ Result<> PlayerWindow::create(HINSTANCE instance, const std::vector<std::wstring
   // Initialize libmpv engine on mpv_hwnd_
   MpvEngine::Callbacks mpv_cbs{
       .on_media_loaded = [this]() {
-        // Metadata pushed via on_file_ready + on_tracks_updated
+        torrent_stream_loaded_ = true;
+        if (!pending_torrent_subtitles_.empty()) {
+          for (const auto& sp : pending_torrent_subtitles_) {
+            mpv_.add_external_subtitle(sp);
+          }
+          pending_torrent_subtitles_.clear();
+        }
       },
       .on_playback_state = [this](const PlaybackSnapshot& snap) {
         webview_.post_json({
@@ -254,9 +260,77 @@ Result<> PlayerWindow::create(HINSTANCE instance, const std::vector<std::wstring
       .on_osd = [this](std::string_view text) {
         webview_.post_json({{"type", "host_osd"}, {"text", text}});
       },
+      .on_torrent_requested = [this](std::string_view uri_or_path) {
+        open_url_or_magnet(uri_or_path);
+      },
   };
 
   if (auto res = mpv_.initialize(mpv_hwnd_, main_hwnd_, std::move(mpv_cbs)); !res) {
+    return std::unexpected(res.error());
+  }
+
+  TorrentEngine::Callbacks torrent_cbs{
+      .on_files_ready = [this](std::string_view info_hash, std::string_view torrent_name,
+                               const std::vector<TorrentFileItem>& videos, int subtitle_count) {
+        nlohmann::json arr = nlohmann::json::array();
+        for (const auto& v : videos) {
+          arr.push_back({
+              {"index", v.file_index},
+              {"name", v.name},
+              {"path", v.rel_path},
+              {"sizeBytes", v.size_bytes},
+          });
+        }
+        webview_.post_json({
+            {"type", "torrent_files_ready"},
+            {"infoHash", info_hash},
+            {"title", torrent_name},
+            {"subtitleCount", subtitle_count},
+            {"files", std::move(arr)},
+        });
+      },
+      .on_stream_ready = [this](std::string_view stream_url, std::string_view title, int64_t /*file_size*/,
+                                int /*file_index*/) {
+        const std::string src = torrent_.current_source_uri();
+        const std::string meta = TorrentEngine::is_magnet_uri(src) ? "MAGNET" : "TORRENT";
+        mpv_.load_stream(stream_url, title, src, meta);
+      },
+      .on_subtitle_ready = [this](const std::wstring& local_path) {
+        if (torrent_stream_loaded_) {
+          mpv_.add_external_subtitle(local_path);
+        } else {
+          pending_torrent_subtitles_.push_back(local_path);
+        }
+      },
+      .on_status_updated = [this](const TorrentStatusSnapshot& st) {
+        nlohmann::json segs = nlohmann::json::array();
+        for (const auto& [s, e] : st.segments) {
+          segs.push_back({s, e});
+        }
+        webview_.post_json({
+            {"type", "torrent_status"},
+            {"active", st.active},
+            {"phase", st.phase},
+            {"title", st.title},
+            {"downloadRate", st.download_rate},
+            {"uploadRate", st.upload_rate},
+            {"peers", st.peers},
+            {"seeds", st.seeds},
+            {"progress", st.progress},
+            {"fileSize", st.file_size},
+            {"downloadedBytes", st.downloaded_bytes},
+            {"videoCount", st.video_count},
+            {"activeFileIndex", st.active_file_index},
+            {"segments", std::move(segs)},
+            {"error", st.error},
+        });
+      },
+      .on_osd = [this](std::string_view text) {
+        webview_.post_json({{"type", "host_osd"}, {"text", text}});
+      },
+  };
+
+  if (auto res = torrent_.initialize(main_hwnd_, std::move(torrent_cbs)); !res) {
     return std::unexpected(res.error());
   }
 
@@ -270,14 +344,14 @@ Result<> PlayerWindow::create(HINSTANCE instance, const std::vector<std::wstring
           overlay_hwnd_,
           ui_dir,
           [this](const nlohmann::json& msg) { handle_ui_message(msg); },
-          [this](const std::vector<std::wstring>& files) { mpv_.load_files(files, true); },
+          [this](const std::vector<std::wstring>& files) { open_files_or_torrents(files); },
           nullptr);
       !res) {
     return std::unexpected(res.error());
   }
 
   if (!pending_initial_files_.empty()) {
-    mpv_.load_files(pending_initial_files_, true);
+    open_files_or_torrents(pending_initial_files_);
     pending_initial_files_.clear();
   }
 
@@ -288,6 +362,7 @@ Result<> PlayerWindow::create(HINSTANCE instance, const std::vector<std::wstring
 void PlayerWindow::shutdown() {
   webview_.shutdown();
   mpv_.shutdown();
+  torrent_.shutdown();
   if (overlay_hwnd_) {
     DestroyWindow(overlay_hwnd_);
     overlay_hwnd_ = nullptr;
@@ -421,10 +496,11 @@ void PlayerWindow::open_file_dialog() {
   dlg->SetOptions(opts | FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST);
 
   const COMDLG_FILTERSPEC filters[] = {
-      {L"Media Files",
+      {L"Media & Torrent Files",
        L"*.mp4;*.mkv;*.mov;*.webm;*.avi;*.ts;*.m2ts;*.mts;*.flv;*.f4v;*.wmv;*.asf;"
        L"*.rmvb;*.rm;*.mpg;*.mpeg;*.vob;*.m4v;*.3gp;*.3g2;*.ogv;*.ogg;*.mxf;*.divx;"
-       L"*.iso;*.mp3;*.flac;*.wav;*.aac;*.m4a;*.opus;*.ape"},
+       L"*.iso;*.mp3;*.flac;*.wav;*.aac;*.m4a;*.opus;*.ape;*.torrent"},
+      {L"Torrent Files", L"*.torrent"},
       {L"All Files", L"*.*"},
   };
   dlg->SetFileTypes(ARRAYSIZE(filters), filters);
@@ -448,8 +524,73 @@ void PlayerWindow::open_file_dialog() {
     }
   }
   if (!paths.empty()) {
-    mpv_.load_files(paths, true);
+    open_files_or_torrents(paths);
   }
+}
+
+void PlayerWindow::open_files_or_torrents(const std::vector<std::wstring>& paths) {
+  if (paths.empty()) return;
+
+  for (const auto& p : paths) {
+    const std::string utf8 = to_utf8(p);
+    if (TorrentEngine::is_magnet_uri(utf8)) {
+      pending_torrent_subtitles_.clear();
+      torrent_stream_loaded_ = false;
+      torrent_.open_magnet(utf8);
+      return;
+    }
+    const std::filesystem::path fp(p);
+    if (TorrentEngine::is_torrent_path(fp) && std::filesystem::exists(fp)) {
+      pending_torrent_subtitles_.clear();
+      torrent_stream_loaded_ = false;
+      torrent_.open_torrent_file(fp);
+      return;
+    }
+  }
+
+  // If user dropped only external subtitle files while streaming a torrent, keep the torrent active
+  bool all_subtitles = true;
+  for (const auto& p : paths) {
+    if (!MpvEngine::is_subtitle_file(std::filesystem::path(p))) {
+      all_subtitles = false;
+      break;
+    }
+  }
+  if (!all_subtitles) {
+    pending_torrent_subtitles_.clear();
+    torrent_stream_loaded_ = false;
+    torrent_.stop();
+  }
+  mpv_.load_files(paths, true);
+}
+
+void PlayerWindow::open_url_or_magnet(std::string_view raw_url) {
+  std::string url(raw_url);
+  while (!url.empty() && (url.front() == ' ' || url.front() == '"' || url.front() == '\'')) url.erase(url.begin());
+  while (!url.empty() && (url.back() == ' ' || url.back() == '"' || url.back() == '\'' || url.back() == '\r' || url.back() == '\n')) url.pop_back();
+  if (url.empty()) return;
+
+  if (TorrentEngine::is_magnet_uri(url)) {
+    pending_torrent_subtitles_.clear();
+    torrent_stream_loaded_ = false;
+    torrent_.open_magnet(url);
+    return;
+  }
+
+  if (url.find("://") == std::string::npos) {
+    const std::filesystem::path fp(to_wide(url));
+    if (TorrentEngine::is_torrent_path(fp) && std::filesystem::exists(fp)) {
+      pending_torrent_subtitles_.clear();
+      torrent_stream_loaded_ = false;
+      torrent_.open_torrent_file(fp);
+      return;
+    }
+  }
+
+  pending_torrent_subtitles_.clear();
+  torrent_stream_loaded_ = false;
+  torrent_.stop();
+  mpv_.load_url(url);
 }
 
 void PlayerWindow::open_subtitle_dialog() {
@@ -515,7 +656,16 @@ void PlayerWindow::handle_ui_message(const nlohmann::json& msg) {
   } else if (type == "open_subtitle_dialog") {
     open_subtitle_dialog();
   } else if (type == "open_url") {
-    mpv_.load_url(msg.value("url", ""));
+    open_url_or_magnet(msg.value("url", ""));
+  } else if (type == "torrent_select_file") {
+    pending_torrent_subtitles_.clear();
+    torrent_stream_loaded_ = false;
+    torrent_.select_file(msg.value("fileIndex", -1));
+  } else if (type == "torrent_stop") {
+    pending_torrent_subtitles_.clear();
+    torrent_stream_loaded_ = false;
+    torrent_.stop();
+    mpv_.stop_playback();
   } else if (type == "playlist_select") {
     mpv_.play_playlist_index(msg.value("index", 0));
   } else if (type == "remove_playlist_item") {
@@ -636,6 +786,10 @@ LRESULT PlayerWindow::handle_main_message(HWND hwnd, UINT msg, WPARAM wparam, LP
   switch (msg) {
     case WM_APP_MPV_WAKEUP:
       mpv_.process_events();
+      return 0;
+
+    case WM_APP_TORRENT_WAKEUP:
+      torrent_.process_events();
       return 0;
 
     case WM_NCCALCSIZE: {

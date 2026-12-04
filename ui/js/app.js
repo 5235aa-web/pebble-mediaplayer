@@ -155,6 +155,21 @@
     popoverTab: 'sub',
     playlistOpen: false,
     paletteOpen: false,
+    torrentPickerOpen: false,
+    torrent: {
+      active: false,
+      phase: 'idle',
+      title: '',
+      subtitleCount: 0,
+      files: [],
+      activeFileIndex: -1,
+      downloadRate: 0,
+      peers: 0,
+      seeds: 0,
+      progress: 0,
+      videoCount: 0,
+      segments: []
+    },
     debugHitTest: false,
     scrubbing: false
   };
@@ -239,7 +254,16 @@
     dropOverlay: document.getElementById('drop-overlay'),
     pebbleTip: document.getElementById('pebble-tip'),
     pebbleTipLabel: document.getElementById('pebble-tip-label'),
-    pebbleTipKbd: document.getElementById('pebble-tip-kbd')
+    pebbleTipKbd: document.getElementById('pebble-tip-kbd'),
+    torrentPill: document.getElementById('torrent-pill'),
+    torrentStatusText: document.getElementById('torrent-status-text'),
+    btnTorrentFiles: document.getElementById('btn-torrent-files'),
+    btnTorrentStop: document.getElementById('btn-torrent-stop'),
+    torrentBackdrop: document.getElementById('torrent-backdrop'),
+    torrentModal: document.getElementById('torrent-modal'),
+    torrentModalTitle: document.getElementById('torrent-modal-title'),
+    torrentModalSub: document.getElementById('torrent-modal-sub'),
+    torrentFileList: document.getElementById('torrent-file-list')
   };
 
   if (isWebViewHost) {
@@ -512,6 +536,7 @@
       !state.popoverOpen &&
       !state.playlistOpen &&
       !state.paletteOpen &&
+      !state.torrentPickerOpen &&
       !state.telemetryOpen &&
       !state.themeStudioOpen &&
       !state.scrubbing
@@ -534,6 +559,7 @@
       state.popoverOpen ||
       state.playlistOpen ||
       state.paletteOpen ||
+      state.torrentPickerOpen ||
       state.telemetryOpen ||
       state.themeStudioOpen
     ) {
@@ -546,6 +572,7 @@
       !state.popoverOpen &&
       !state.playlistOpen &&
       !state.paletteOpen &&
+      !state.torrentPickerOpen &&
       !state.telemetryOpen &&
       !state.themeStudioOpen &&
       !state.scrubbing
@@ -586,7 +613,7 @@
   // Native window drag across top bar (and empty stage before media is loaded)
   window.addEventListener('pointerdown', (e) => {
     if (!isWebViewHost || e.button !== 0) return;
-    if (e.target.closest('button, input, label, .hdr-badge, .pebble-dock, .popover-panel, .telemetry-card, .theme-studio, .playlist-drawer, .command-palette')) {
+    if (e.target.closest('button, input, label, .hdr-badge, .pebble-dock, .popover-panel, .telemetry-card, .theme-studio, .playlist-drawer, .command-palette, .torrent-pill, .torrent-modal')) {
       return;
     }
     if (e.clientY <= 72 || !state.hasMedia) {
@@ -702,6 +729,35 @@
   // ------------------------------------------------------------------------
   // Playback & Render Sync
   // ------------------------------------------------------------------------
+  let lastSegmentSig = '';
+
+  function renderBufferedBar() {
+    const segs = state.torrent.active && Array.isArray(state.torrent.segments) ? state.torrent.segments : null;
+    if (segs && segs.length > 0) {
+      el.timelineBuffered.classList.add('segmented');
+      el.timelineBuffered.style.width = '100%';
+      const sig = segs.map((s) => `${s[0].toFixed(2)}:${s[1].toFixed(2)}`).join('|');
+      if (sig !== lastSegmentSig) {
+        lastSegmentSig = sig;
+        el.timelineBuffered.innerHTML = '';
+        for (const [startPct, endPct] of segs) {
+          const span = document.createElement('span');
+          span.className = 'timeline-buf-seg';
+          span.style.left = `${clamp(startPct, 0, 100)}%`;
+          span.style.width = `${clamp(endPct - startPct, 0.3, 100)}%`;
+          el.timelineBuffered.appendChild(span);
+        }
+      }
+    } else {
+      if (lastSegmentSig !== '') {
+        lastSegmentSig = '';
+        el.timelineBuffered.innerHTML = '';
+      }
+      el.timelineBuffered.classList.remove('segmented');
+      el.timelineBuffered.style.width = `${clamp(state.buffered, 0, 100)}%`;
+    }
+  }
+
   function syncUi() {
     el.body.classList.toggle('is-playing', state.playing);
     el.body.classList.toggle('is-muted', state.muted || state.volume === 0);
@@ -720,7 +776,7 @@
     el.timelineProgress.style.width = `${pct}%`;
     el.timelineThumb.style.left = `${pct}%`;
     el.ambientEdgeFill.style.width = `${pct}%`;
-    el.timelineBuffered.style.width = `${clamp(state.buffered, 0, 100)}%`;
+    renderBufferedBar();
 
     el.timeCurrent.textContent = formatTime(state.currentTime);
     el.timeTotal.textContent = state.remainingMode
@@ -1718,7 +1774,7 @@
   });
 
   window.addEventListener('dblclick', (e) => {
-    if (e.target.closest('button, input, label, .hdr-badge, .pebble-dock, .popover-panel, .telemetry-card, .theme-studio, .playlist-drawer, .command-palette')) {
+    if (e.target.closest('button, input, label, .hdr-badge, .pebble-dock, .popover-panel, .telemetry-card, .theme-studio, .playlist-drawer, .command-palette, .torrent-pill, .torrent-modal')) {
       return;
     }
     clearTimeout(clickTimer);
@@ -1785,6 +1841,12 @@
         });
       }
     }
+    if (state.torrent.active) {
+      if (state.torrent.files.length > 1) {
+        cmds.unshift({ label: t('cmd.torrentFiles'), hint: 'Torrent', run: () => toggleTorrentPicker(true) });
+      }
+      cmds.push({ label: t('cmd.torrentStop'), hint: 'Stop', run: stopTorrent });
+    }
     return cmds;
   }
 
@@ -1792,7 +1854,13 @@
   let paletteIndex = 0;
 
   function isMediaUrlOrPath(raw) {
-    return /^(https?|rtsp|rtmp|smb|file):\/\//i.test(raw) || /^[a-zA-Z]:[\\/]/.test(raw) || raw.startsWith('\\\\');
+    return (
+      /^magnet:\?/i.test(raw) ||
+      /\.torrent$/i.test(raw) ||
+      /^(https?|rtsp|rtmp|smb|file):\/\//i.test(raw) ||
+      /^[a-zA-Z]:[\\/]/.test(raw) ||
+      raw.startsWith('\\\\')
+    );
   }
 
   function renderPaletteList() {
@@ -1830,6 +1898,25 @@
   function togglePalette(force) {
     state.paletteOpen = force ?? !state.paletteOpen;
     el.paletteBackdrop.classList.toggle('open', state.paletteOpen);
+    if (state.torrentPickerOpen) {
+      const files = state.torrent.files || [];
+      if (e.key === 'Escape') {
+        toggleTorrentPicker(false);
+      } else if (e.key === 'ArrowDown' && files.length > 0) {
+        e.preventDefault();
+        torrentPickerIndex = (torrentPickerIndex + 1) % files.length;
+        renderTorrentPicker();
+      } else if (e.key === 'ArrowUp' && files.length > 0) {
+        e.preventDefault();
+        torrentPickerIndex = (torrentPickerIndex - 1 + files.length) % files.length;
+        renderTorrentPicker();
+      } else if (e.key === 'Enter' && files[torrentPickerIndex]) {
+        e.preventDefault();
+        selectTorrentFile(files[torrentPickerIndex].index);
+      }
+      return;
+    }
+
     if (state.paletteOpen) {
       el.paletteInput.value = '';
       paletteIndex = 0;
@@ -1873,6 +1960,25 @@
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
       e.preventDefault();
       triggerOpenFile();
+      return;
+    }
+
+    if (state.torrentPickerOpen) {
+      const files = state.torrent.files || [];
+      if (e.key === 'Escape') {
+        toggleTorrentPicker(false);
+      } else if (e.key === 'ArrowDown' && files.length > 0) {
+        e.preventDefault();
+        torrentPickerIndex = (torrentPickerIndex + 1) % files.length;
+        renderTorrentPicker();
+      } else if (e.key === 'ArrowUp' && files.length > 0) {
+        e.preventDefault();
+        torrentPickerIndex = (torrentPickerIndex - 1 + files.length) % files.length;
+        renderTorrentPicker();
+      } else if (e.key === 'Enter' && files[torrentPickerIndex]) {
+        e.preventDefault();
+        selectTorrentFile(files[torrentPickerIndex].index);
+      }
       return;
     }
 
@@ -2091,6 +2197,168 @@
 
   bridge.on('host_osd', (msg) => {
     if (msg.text) showOsd(msg.text);
+  });
+
+  // ------------------------------------------------------------------------
+  // Torrent P2P Streaming UI & Multi-File Picker
+  // ------------------------------------------------------------------------
+  let torrentPickerIndex = 0;
+
+  function formatBytes(bytes) {
+    if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    const exp = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
+    const val = bytes / Math.pow(1024, exp);
+    return `${val >= 100 ? val.toFixed(0) : val >= 10 ? val.toFixed(1) : val.toFixed(2)} ${units[exp]}`;
+  }
+
+  function formatSpeed(bytesPerSec) {
+    if (!Number.isFinite(bytesPerSec) || bytesPerSec <= 0) return '0 KB/s';
+    if (bytesPerSec < 1024 * 1024) return `${Math.max(1, Math.round(bytesPerSec / 1024))} KB/s`;
+    return `${(bytesPerSec / (1024 * 1024)).toFixed(1)} MB/s`;
+  }
+
+  function renderTorrentPicker() {
+    if (!el.torrentFileList) return;
+    const files = state.torrent.files || [];
+    el.torrentModalTitle.textContent = state.torrent.title || t('torrent.pickerTitle');
+    const subParts = [t('torrent.pickerCount', { count: files.length })];
+    if (state.torrent.subtitleCount > 0) {
+      subParts.push(t('torrent.pickerSubs', { count: state.torrent.subtitleCount }));
+    }
+    el.torrentModalSub.textContent = subParts.join(' · ');
+
+    el.torrentFileList.innerHTML = '';
+    files.forEach((f, idx) => {
+      const li = document.createElement('li');
+      const isPlaying = f.index === state.torrent.activeFileIndex;
+      li.className = `torrent-file-item ${idx === torrentPickerIndex ? 'active' : ''} ${isPlaying ? 'playing' : ''}`;
+      li.innerHTML = `
+        <div class="torrent-file-main">
+          <span class="torrent-file-name"></span>
+          <span class="torrent-file-path"></span>
+        </div>
+        <span class="torrent-file-size"></span>
+      `;
+      li.querySelector('.torrent-file-name').textContent = f.name;
+      const showRel = f.path && f.path !== f.name;
+      const pathEl = li.querySelector('.torrent-file-path');
+      pathEl.textContent = showRel ? f.path : '';
+      pathEl.hidden = !showRel;
+      li.querySelector('.torrent-file-size').textContent = formatBytes(f.sizeBytes);
+      li.addEventListener('click', () => selectTorrentFile(f.index));
+      el.torrentFileList.appendChild(li);
+    });
+  }
+
+  function toggleTorrentPicker(force) {
+    state.torrentPickerOpen = force ?? !state.torrentPickerOpen;
+    if (el.torrentBackdrop) {
+      el.torrentBackdrop.classList.toggle('open', state.torrentPickerOpen);
+    }
+    if (state.torrentPickerOpen) {
+      const activeIdx = (state.torrent.files || []).findIndex((f) => f.index === state.torrent.activeFileIndex);
+      torrentPickerIndex = activeIdx >= 0 ? activeIdx : 0;
+      renderTorrentPicker();
+    }
+    wakeUi();
+    bridge.syncHitRects();
+  }
+
+  function selectTorrentFile(fileIndex) {
+    state.torrent.activeFileIndex = fileIndex;
+    toggleTorrentPicker(false);
+    bridge.send('torrent_select_file', { fileIndex });
+  }
+
+  function stopTorrent() {
+    toggleTorrentPicker(false);
+    state.torrent.active = false;
+    state.torrent.phase = 'idle';
+    state.torrent.files = [];
+    state.torrent.segments = [];
+    state.hasMedia = false;
+    state.playing = false;
+    state.currentTime = 0;
+    state.duration = 0;
+    el.body.classList.remove('torrent-active', 'torrent-busy', 'torrent-complete', 'torrent-error');
+    syncUi();
+    bridge.send('torrent_stop');
+    bridge.syncHitRects();
+    showOsd(t('osd.torrentStopped'));
+  }
+
+  function updateTorrentStatusUi() {
+    const tr = state.torrent;
+    const isBusy = tr.active && (tr.phase === 'metadata' || tr.phase === 'choosing' || tr.phase === 'buffering');
+    const isComplete = tr.active && tr.phase === 'seeding';
+    const isErr = tr.active && tr.phase === 'error';
+
+    el.body.classList.toggle('torrent-active', Boolean(tr.active));
+    el.body.classList.toggle('torrent-busy', isBusy);
+    el.body.classList.toggle('torrent-complete', isComplete);
+    el.body.classList.toggle('torrent-error', isErr);
+
+    if (el.btnTorrentFiles) {
+      el.btnTorrentFiles.hidden = !(tr.active && tr.videoCount > 1);
+    }
+
+    if (el.torrentStatusText && tr.active) {
+      const pct = Number.isFinite(tr.progress) ? `${tr.progress.toFixed(1)}%` : '0%';
+      const spd = formatSpeed(tr.downloadRate);
+      if (tr.phase === 'metadata') {
+        el.torrentStatusText.textContent = `${t('torrent.resolving')} · ${tr.peers} Peers`;
+      } else if (tr.phase === 'choosing') {
+        el.torrentStatusText.textContent = `${t('torrent.choosing')} (${tr.videoCount})`;
+      } else if (tr.phase === 'buffering') {
+        el.torrentStatusText.textContent = `${t('torrent.buffering')} · ${spd} · ${tr.peers} Peers`;
+      } else if (tr.phase === 'seeding') {
+        el.torrentStatusText.textContent = `${t('torrent.seeding')} · 100%`;
+      } else if (tr.phase === 'error') {
+        el.torrentStatusText.textContent = tr.error || t('torrent.error');
+      } else {
+        el.torrentStatusText.textContent = `${t('torrent.streaming')} · ↓ ${spd} · ${tr.peers} Peers · ${pct}`;
+      }
+    }
+    bridge.syncHitRects();
+  }
+
+  if (el.btnTorrentFiles) {
+    el.btnTorrentFiles.addEventListener('click', () => toggleTorrentPicker(true));
+  }
+  if (el.btnTorrentStop) {
+    el.btnTorrentStop.addEventListener('click', stopTorrent);
+  }
+  if (el.torrentBackdrop) {
+    el.torrentBackdrop.addEventListener('click', (e) => {
+      if (e.target === el.torrentBackdrop) toggleTorrentPicker(false);
+    });
+  }
+
+  bridge.on('torrent_files_ready', (msg) => {
+    state.torrent.title = msg.title || '';
+    state.torrent.subtitleCount = Number(msg.subtitleCount) || 0;
+    state.torrent.files = Array.isArray(msg.files) ? msg.files : [];
+    state.torrent.videoCount = state.torrent.files.length;
+    if (state.torrent.files.length > 1) {
+      toggleTorrentPicker(true);
+    }
+  });
+
+  bridge.on('torrent_status', (msg) => {
+    state.torrent.active = Boolean(msg.active);
+    state.torrent.phase = msg.phase || 'idle';
+    if (msg.title !== undefined) state.torrent.title = msg.title;
+    state.torrent.downloadRate = Number(msg.downloadRate) || 0;
+    state.torrent.peers = Number(msg.peers) || 0;
+    state.torrent.seeds = Number(msg.seeds) || 0;
+    state.torrent.progress = Number(msg.progress) || 0;
+    if (msg.videoCount !== undefined) state.torrent.videoCount = Number(msg.videoCount) || 0;
+    if (msg.activeFileIndex !== undefined) state.torrent.activeFileIndex = Number(msg.activeFileIndex);
+    state.torrent.segments = Array.isArray(msg.segments) ? msg.segments : [];
+    state.torrent.error = msg.error || '';
+    updateTorrentStatusUi();
+    syncUi();
   });
 
   bridge.on('drag_state', (msg) => {

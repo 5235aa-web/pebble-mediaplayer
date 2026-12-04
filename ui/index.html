@@ -157,6 +157,16 @@
       </div>
     </header>
 
+    <!-- Torrent P2P Stream Status Pill -->
+    <div class="torrent-pill-row pass-through">
+      <aside class="torrent-pill interactive" id="torrent-pill" aria-hidden="true">
+        <span class="torrent-dot"></span>
+        <span class="torrent-status-text mono" id="torrent-status-text"></span>
+        <button class="torrent-pill-btn" id="btn-torrent-files" data-i18n="torrent.filesBtn" hidden>选集</button>
+        <button class="torrent-pill-btn danger" id="btn-torrent-stop" data-i18n="torrent.stopBtn">停止</button>
+      </aside>
+    </div>
+
     <!-- Optical Telemetry Card -->
     <aside class="telemetry-card interactive" id="telemetry-card" aria-hidden="true">
       <div class="telemetry-header">
@@ -361,6 +371,20 @@
       </div>
     </div>
 
+    <!-- Torrent Multi-File Picker Modal -->
+    <div class="torrent-backdrop pass-through" id="torrent-backdrop" aria-hidden="true">
+      <div class="torrent-modal interactive" id="torrent-modal" role="dialog" aria-label="Torrent Files">
+        <div class="torrent-modal-header">
+          <div class="torrent-modal-titles">
+            <h2 class="torrent-modal-title" id="torrent-modal-title" data-i18n="torrent.pickerTitle">选择种子内的视频</h2>
+            <p class="torrent-modal-sub" id="torrent-modal-sub"></p>
+          </div>
+          <kbd class="kbd-chip">ESC</kbd>
+        </div>
+        <ul class="torrent-file-list" id="torrent-file-list"></ul>
+      </div>
+    </div>
+
     <!-- Global Unified data-tips Tooltip -->
     <div id="pebble-tip" class="pebble-tip pass-through" data-placement="top" role="tooltip" aria-hidden="true">
       <span class="tip-beacon"></span>
@@ -374,7 +398,7 @@
       <div class="drop-card">
         <div class="drop-ring"></div>
         <p class="drop-title" data-i18n="drop.title">松开以载入影片</p>
-        <p class="drop-sub">MP4 · WebM · MKV</p>
+        <p class="drop-sub">MP4 · WebM · MKV · Torrent</p>
       </div>
     </div>
   </main>

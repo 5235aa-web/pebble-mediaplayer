@@ -8,10 +8,12 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(wil CONFIG REQUIRED)
 find_package(unofficial-webview2 CONFIG REQUIRED)
+find_package(LibtorrentRasterbar CONFIG REQUIRED)
 
 add_executable(pebblemedia WIN32
   src/main.cpp
   src/mpv_engine.cpp
+  src/torrent_engine.cpp
   src/webview_host.cpp
   src/player_window.cpp
   src/app.rc
@@ -34,13 +36,18 @@ target_compile_options(pebblemedia PRIVATE
 target_include_directories(pebblemedia PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src
   ${CMAKE_CURRENT_SOURCE_DIR}/third_party
+  ${CMAKE_CURRENT_SOURCE_DIR}/third_party/httplib
   ${CMAKE_CURRENT_SOURCE_DIR}/third_party/libmpv/include
 )
 
 target_link_libraries(pebblemedia PRIVATE
   WIL::WIL
   unofficial::webview2::webview2
+  LibtorrentRasterbar::torrent-rasterbar
   ${CMAKE_CURRENT_SOURCE_DIR}/third_party/libmpv/libmpv.lib
+  ws2_32
+  iphlpapi
+  crypt32
   dcomp
   d3d11
   dxgi

@@ -2,7 +2,8 @@
 /build/
 /out/
 /dist/
-/install/
+/release/
+/package/
 CMakeUserPresets.json
 .ninja_deps
 .ninja_log
@@ -17,11 +18,20 @@ compile_commands.json
 *.idb
 *.tlog
 *.lastbuildstate
+*.exe
+*.dll
+
+# Distribution archives
+*.zip
+*.7z
+*.rar
+*.tar.gz
 
 # IDE & Editor
 .vs/
 .vscode/
 .idea/
+.cache/
 *.suo
 *.user
 *.userosscache
@@ -30,12 +40,15 @@ compile_commands.json
 *.swo
 *~
 
-# Runtime & local debug output
+# Runtime & local user data
 *.log
 *.dmp
 /screenshots/
 *.WebView2/
+WebView2/
 /vcpkg_installed/
+mounts.json
+state.json
 
 # OS & Python cache
 Thumbs.db

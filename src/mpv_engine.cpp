@@ -109,15 +109,13 @@ std::filesystem::path state_file_path() {
   return dir / L"state.json";
 }
 
-bool is_torrent_or_magnet_str(std::string_view s) {
-  if (s.size() >= 7 && _strnicmp(s.data(), "magnet:", 7) == 0) return true;
-  if (s.size() >= 8 && _strnicmp(s.data() + (s.size() - 8), ".torrent", 8) == 0) return true;
-  return false;
+bool is_mount_uri_str(std::string_view s) {
+  return s.size() > 15 && _strnicmp(s.data(), "pebble-mount://", 15) == 0;
 }
 
 bool paths_equal(std::string_view a, std::string_view b) {
   if (a.find("://") != std::string_view::npos || b.find("://") != std::string_view::npos ||
-      is_torrent_or_magnet_str(a) || is_torrent_or_magnet_str(b)) {
+      is_mount_uri_str(a) || is_mount_uri_str(b)) {
     return a.size() == b.size() && _strnicmp(a.data(), b.data(), a.size()) == 0;
   }
   const std::wstring wa = std::filesystem::path(to_wide(a)).lexically_normal().wstring();
@@ -209,9 +207,11 @@ Result<> MpvEngine::initialize(HWND video_hwnd, HWND notify_hwnd, Callbacks call
   set_option_or_throw("demuxer-lavf-o", "fflags=+genpts+discardcorrupt");
   set_option_or_throw("demuxer-max-bytes", "256MiB");
   set_option_or_throw("demuxer-max-back-bytes", "128MiB");
-  set_option_or_throw("demuxer-readahead-secs", "20");
+  set_option_or_throw("demuxer-readahead-secs", "60");
   set_option_or_throw("demuxer-mkv-subtitle-preroll", "yes");
   set_option_or_throw("force-seekable", "yes");
+  set_option_or_throw("network-timeout", "30");
+  set_option_or_throw("stream-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_delay_max=5");
 
   // Audio & Smart Subtitle Charset Detection
   set_option_or_throw("ao", "wasapi");
@@ -308,6 +308,14 @@ void MpvEngine::handle_event(mpv_event* ev) {
       } else {
         pending_resume_pos_ = 0.0;
         resuming_seek_pending_ = false;
+      }
+      if (!pending_stream_subtitles_.empty()) {
+        for (size_t si = 0; si < pending_stream_subtitles_.size(); ++si) {
+          const char* mode = (si == 0) ? "select" : "auto";
+          const char* scmd[] = {"sub-add", pending_stream_subtitles_[si].c_str(), mode, nullptr};
+          mpv_command(mpv_, scmd);
+        }
+        pending_stream_subtitles_.clear();
       }
       emit_playback_state(true);
       emit_telemetry();
@@ -648,6 +656,34 @@ void MpvEngine::emit_telemetry() {
   }
 }
 
+void MpvEngine::apply_network_options(const std::vector<std::string>& http_headers,
+                                      std::string_view user_agent, bool ignore_tls_errors) {
+  if (!mpv_) return;
+  if (http_headers.empty()) {
+    mpv_node_list empty_list{};
+    mpv_node empty_node{};
+    empty_node.format = MPV_FORMAT_NODE_ARRAY;
+    empty_node.u.list = &empty_list;
+    mpv_set_property(mpv_, "http-header-fields", MPV_FORMAT_NODE, &empty_node);
+  } else {
+    std::vector<mpv_node> items(http_headers.size());
+    for (size_t i = 0; i < http_headers.size(); ++i) {
+      items[i].format = MPV_FORMAT_STRING;
+      items[i].u.string = const_cast<char*>(http_headers[i].c_str());
+    }
+    mpv_node_list list{};
+    list.num = static_cast<int>(items.size());
+    list.values = items.data();
+    mpv_node arr{};
+    arr.format = MPV_FORMAT_NODE_ARRAY;
+    arr.u.list = &list;
+    mpv_set_property(mpv_, "http-header-fields", MPV_FORMAT_NODE, &arr);
+  }
+  const std::string ua = user_agent.empty() ? "libmpv" : std::string(user_agent);
+  mpv_set_property_string(mpv_, "user-agent", ua.c_str());
+  mpv_set_property_string(mpv_, "tls-verify", ignore_tls_errors ? "no" : "yes");
+}
+
 void MpvEngine::load_files(const std::vector<std::wstring>& paths, bool replace) {
   if (!mpv_ || paths.empty()) return;
 
@@ -674,6 +710,8 @@ void MpvEngine::load_files(const std::vector<std::wstring>& paths, bool replace)
   commit_current_position();
   loaded_playlist_index_ = -1;
   resuming_seek_pending_ = false;
+  pending_stream_subtitles_.clear();
+  apply_network_options({}, {}, false);
   (void)replace;
 
   int first_index = -1;
@@ -732,6 +770,8 @@ void MpvEngine::load_url(std::string_view raw_url) {
   commit_current_position();
   loaded_playlist_index_ = -1;
   resuming_seek_pending_ = false;
+  pending_stream_subtitles_.clear();
+  apply_network_options({}, {}, false);
 
   std::string title = url;
   if (const auto slash = url.find_last_of('/'); slash != std::string::npos && slash + 1 < url.size()) {
@@ -762,12 +802,16 @@ void MpvEngine::load_url(std::string_view raw_url) {
 }
 
 void MpvEngine::load_stream(std::string_view stream_url, std::string_view display_title,
-                            std::string_view playlist_source_uri, std::string_view playlist_meta) {
+                            std::string_view playlist_source_uri, std::string_view playlist_meta,
+                            const std::vector<std::string>& http_headers, std::string_view user_agent,
+                            bool ignore_tls_errors, const std::vector<std::string>& subtitle_urls) {
   if (!mpv_ || stream_url.empty()) return;
 
   commit_current_position();
   loaded_playlist_index_ = -1;
   resuming_seek_pending_ = false;
+  pending_stream_subtitles_ = subtitle_urls;
+  apply_network_options(http_headers, user_agent, ignore_tls_errors);
 
   const std::string stream_str(stream_url);
   const std::string title_str = display_title.empty() ? stream_str : std::string(display_title);
@@ -795,11 +839,23 @@ void MpvEngine::load_stream(std::string_view stream_url, std::string_view displa
   set_playing(true);
 }
 
+void MpvEngine::queue_playlist_items(const std::vector<PlaylistItem>& items) {
+  if (items.empty()) return;
+  for (const auto& it : items) {
+    upsert_playlist_item(it);
+  }
+  save_state();
+  if (callbacks_.on_playlist_updated) {
+    callbacks_.on_playlist_updated(playlist_, active_playlist_index_);
+  }
+}
+
 void MpvEngine::stop_playback() {
   if (!mpv_) return;
   commit_current_position();
   save_state();
   loaded_playlist_index_ = -1;
+  active_playlist_index_ = -1;
   resuming_seek_pending_ = false;
   const char* cmd[] = {"stop", nullptr};
   mpv_command(mpv_, cmd);
@@ -809,6 +865,9 @@ void MpvEngine::stop_playback() {
   playback_.buffered = 0.0;
   current_title_.clear();
   chapters_.clear();
+  if (callbacks_.on_playlist_updated) {
+    callbacks_.on_playlist_updated(playlist_, active_playlist_index_);
+  }
   emit_playback_state(true);
 }
 
@@ -824,22 +883,25 @@ void MpvEngine::play_playlist_index(int index) {
   active_playlist_index_ = index;
 
   const auto& item = playlist_[index];
-  if (is_torrent_or_magnet_str(item.path)) {
-    if (callbacks_.on_torrent_requested) {
-      callbacks_.on_torrent_requested(item.path);
+  if (is_mount_uri_str(item.path)) {
+    if (callbacks_.on_mount_requested) {
+      callbacks_.on_mount_requested(item.path);
     }
     if (callbacks_.on_playlist_updated) {
       callbacks_.on_playlist_updated(playlist_, active_playlist_index_);
     }
     return;
   }
-  if (item.path.find("://") == std::string::npos && !std::filesystem::exists(to_wide(item.path))) {
+  if (item.path.find("://") == std::string::npos && !item.path.starts_with("\\\\") &&
+      !std::filesystem::exists(to_wide(item.path))) {
     if (callbacks_.on_osd) {
       callbacks_.on_osd(std::format("File missing · {}", item.title));
     }
     return;
   }
 
+  pending_stream_subtitles_.clear();
+  apply_network_options({}, {}, false);
   pending_resume_pos_ = remember_position_ ? item.last_pos : 0.0;
   save_state();
 

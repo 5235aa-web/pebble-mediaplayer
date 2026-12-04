@@ -47,7 +47,7 @@
     <div id="idle-stage-cue" class="idle-stage-cue pass-through" aria-hidden="true">
       <div class="idle-pill">
         <span class="pebble-stone"></span>
-        <span data-i18n="idle.title">拖放视频文件到窗口，或按 Ctrl+O 打开</span>
+        <span data-i18n="idle.title">拖放视频文件，按 Ctrl+O 打开本地文件，或按 Ctrl+U 挂载网络库</span>
       </div>
     </div>
 
@@ -157,16 +157,6 @@
       </div>
     </header>
 
-    <!-- Torrent P2P Stream Status Pill -->
-    <div class="torrent-pill-row pass-through">
-      <aside class="torrent-pill interactive" id="torrent-pill" aria-hidden="true">
-        <span class="torrent-dot"></span>
-        <span class="torrent-status-text mono" id="torrent-status-text"></span>
-        <button class="torrent-pill-btn" id="btn-torrent-files" data-i18n="torrent.filesBtn" hidden>选集</button>
-        <button class="torrent-pill-btn danger" id="btn-torrent-stop" data-i18n="torrent.stopBtn">停止</button>
-      </aside>
-    </div>
-
     <!-- Optical Telemetry Card -->
     <aside class="telemetry-card interactive" id="telemetry-card" aria-hidden="true">
       <div class="telemetry-header">
@@ -250,6 +240,12 @@
               </svg>
             </button>
 
+            <button class="ctrl-btn ctrl-stop" id="btn-stop" data-tips="停止播放" data-i18n-tip="tip.stop" data-i18n-aria="aria.stop" aria-label="停止播放">
+              <svg viewBox="0 0 24 24" fill="currentColor">
+                <rect x="6.5" y="6.5" width="11" height="11" rx="2.3"/>
+              </svg>
+            </button>
+
             <button class="ctrl-btn" id="btn-prev" data-tips="快退 10 秒" data-i18n-tip="tip.seekBack" data-tip-kbd="←">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M12.5 8L8 12l4.5 4"/>
@@ -301,6 +297,16 @@
 
             <button class="pill-chip" id="btn-ab" data-tips="A-B 循环" data-i18n-tip="tip.ab" data-tip-kbd="L">
               <span class="ab-label" id="ab-label">A-B</span>
+            </button>
+
+            <button class="ctrl-btn" id="btn-mount" data-tips="网络挂载 / 流媒体" data-i18n-tip="tip.mount" data-tip-kbd="Ctrl+U" data-i18n-aria="aria.mount" aria-label="网络挂载与流媒体">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3.5" y="4.5" width="17" height="6" rx="1.8"/>
+                <rect x="3.5" y="13.5" width="17" height="6" rx="1.8"/>
+                <circle cx="7.5" cy="7.5" r="0.9" fill="currentColor" stroke="none"/>
+                <circle cx="7.5" cy="16.5" r="0.9" fill="currentColor" stroke="none"/>
+                <path d="M12.5 7.5h4.5M12.5 16.5h4.5"/>
+              </svg>
             </button>
 
             <button class="ctrl-btn" id="btn-tracks" data-tips="字幕 · 音轨 · 色彩" data-i18n-tip="tip.tracks">
@@ -371,17 +377,144 @@
       </div>
     </div>
 
-    <!-- Torrent Multi-File Picker Modal -->
-    <div class="torrent-backdrop pass-through" id="torrent-backdrop" aria-hidden="true">
-      <div class="torrent-modal interactive" id="torrent-modal" role="dialog" aria-label="Torrent Files">
-        <div class="torrent-modal-header">
-          <div class="torrent-modal-titles">
-            <h2 class="torrent-modal-title" id="torrent-modal-title" data-i18n="torrent.pickerTitle">选择种子内的视频</h2>
-            <p class="torrent-modal-sub" id="torrent-modal-sub"></p>
+    <!-- Network Mount Hub Modal -->
+    <div class="mount-backdrop pass-through" id="mount-backdrop" aria-hidden="true">
+      <div class="mount-modal interactive" id="mount-modal" role="dialog" data-i18n-aria="aria.mount" aria-label="网络挂载与流媒体">
+        <div class="mount-modal-header">
+          <div class="mount-modal-titles">
+            <h2 class="mount-modal-title" data-i18n="mount.title">网络挂载中心</h2>
+            <p class="mount-modal-sub" data-i18n="mount.subtitle">WebDAV · AList / OpenList · SMB 共享 · HTTP 目录</p>
           </div>
-          <kbd class="kbd-chip">ESC</kbd>
+          <div class="mount-header-actions">
+            <kbd class="kbd-chip">ESC</kbd>
+            <button type="button" class="ctrl-btn small" id="btn-mount-close" data-i18n-aria="tip.closePlaylist" aria-label="关闭">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+                <path d="M4 4l8 8M12 4l-8 8"/>
+              </svg>
+            </button>
+          </div>
         </div>
-        <ul class="torrent-file-list" id="torrent-file-list"></ul>
+
+        <div class="mount-layout">
+          <!-- Left Sidebar: Saved Mounts + Quick Stream URL -->
+          <aside class="mount-sidebar">
+            <div class="mount-sidebar-head">
+              <span class="mount-section-label" data-i18n="mount.sources">已挂载源</span>
+              <button type="button" class="mount-chip-btn primary" id="btn-mount-add" data-i18n="mount.addBtn">+ 添加挂载</button>
+            </div>
+            <ul class="mount-list" id="mount-list"></ul>
+
+            <div class="mount-quick-url">
+              <label class="mount-section-label" for="mount-url-input" data-i18n="mount.directUrl">直接播放网络流</label>
+              <div class="mount-url-row">
+                <input id="mount-url-input" type="text" data-i18n-placeholder="mount.urlPlaceholder" placeholder="http(s):// · rtsp:// · smb://..." autocomplete="off" spellcheck="false" />
+                <button type="button" class="mount-chip-btn" id="btn-mount-url-go" data-i18n="mount.playUrlBtn">播放</button>
+              </div>
+            </div>
+          </aside>
+
+          <!-- Right Main Area: File Browser OR Add/Edit Form -->
+          <section class="mount-main">
+            <!-- View A: Remote Directory Browser -->
+            <div class="mount-browser" id="mount-browser-view">
+              <div class="mount-toolbar">
+                <button type="button" class="mount-icon-btn" id="btn-mount-up" data-i18n-aria="mount.up" aria-label="上级目录" title="上级目录">
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M8 12.5V3.5M4.5 7L8 3.5 11.5 7"/>
+                  </svg>
+                </button>
+                <div class="mount-breadcrumbs" id="mount-breadcrumbs"></div>
+                <button type="button" class="mount-icon-btn" id="btn-mount-refresh" data-i18n-aria="mount.refresh" aria-label="刷新" title="刷新">
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M13 8a5 5 0 1 1-1.35-3.42"/>
+                    <path d="M13 2.8v2.7h-2.7"/>
+                  </svg>
+                </button>
+              </div>
+
+              <div class="mount-subbar">
+                <div class="mount-filter-wrap">
+                  <input id="mount-filter-input" type="text" data-i18n-placeholder="mount.filterPlaceholder" placeholder="筛选当前目录文件..." autocomplete="off" />
+                </div>
+                <button type="button" class="pop-chip active" id="btn-mount-queue-folder" data-i18n="mount.autoQueue">连播同目录</button>
+                <span class="mount-browser-meta" id="mount-browser-meta"></span>
+              </div>
+
+              <div class="mount-browser-body">
+                <div class="mount-state-box" id="mount-browser-state" hidden></div>
+                <ul class="mount-entry-list" id="mount-entry-list"></ul>
+              </div>
+            </div>
+
+            <!-- View B: Add / Edit Mount Form -->
+            <div class="mount-form" id="mount-form-view" hidden>
+              <div class="mount-form-head">
+                <h3 class="mount-form-title" id="mount-form-title" data-i18n="mount.formAddTitle">添加网络挂载</h3>
+              </div>
+
+              <div class="mount-proto-tabs" id="mount-proto-tabs" role="tablist">
+                <button type="button" class="mount-proto-btn active" data-proto="webdav">WebDAV</button>
+                <button type="button" class="mount-proto-btn" data-proto="alist">AList / OpenList</button>
+                <button type="button" class="mount-proto-btn" data-proto="smb">SMB 共享</button>
+                <button type="button" class="mount-proto-btn" data-proto="http">HTTP 目录</button>
+              </div>
+
+              <div class="mount-form-grid">
+                <div class="mf-field">
+                  <label for="mf-name" data-i18n="mount.fieldName">显示名称</label>
+                  <input id="mf-name" type="text" data-i18n-placeholder="mount.namePlaceholder" placeholder="例如：客厅群晖 / 阿里云盘" autocomplete="off" />
+                </div>
+
+                <div class="mf-field">
+                  <label for="mf-url" id="mf-url-label" data-i18n="mount.fieldUrl">服务器地址</label>
+                  <input id="mf-url" type="text" placeholder="https://192.168.1.100:5006/dav" autocomplete="off" spellcheck="false" />
+                </div>
+
+                <div class="mf-row-2">
+                  <div class="mf-field">
+                    <label for="mf-basepath" data-i18n="mount.fieldBasePath">起始子路径</label>
+                    <input id="mf-basepath" type="text" value="/" placeholder="/" autocomplete="off" spellcheck="false" />
+                  </div>
+                  <div class="mf-field" id="mf-ua-field">
+                    <label for="mf-ua" data-i18n="mount.fieldUa">User-Agent (可选)</label>
+                    <input id="mf-ua" type="text" placeholder="默认留空" autocomplete="off" spellcheck="false" />
+                  </div>
+                </div>
+
+                <div class="mf-row-2">
+                  <div class="mf-field">
+                    <label for="mf-user" data-i18n="mount.fieldUser">用户名</label>
+                    <input id="mf-user" type="text" data-i18n-placeholder="mount.optional" placeholder="可选" autocomplete="off" spellcheck="false" />
+                  </div>
+                  <div class="mf-field">
+                    <label for="mf-pass" data-i18n="mount.fieldPass">密码</label>
+                    <input id="mf-pass" type="password" data-i18n-placeholder="mount.optional" placeholder="可选" autocomplete="off" />
+                  </div>
+                </div>
+
+                <div class="mf-field" id="mf-token-field" hidden>
+                  <label for="mf-token" data-i18n="mount.fieldToken">API Token (AList / OpenList 可选)</label>
+                  <input id="mf-token" type="password" data-i18n-placeholder="mount.tokenPlaceholder" placeholder="留空则使用上方用户名密码自动登录" autocomplete="off" spellcheck="false" />
+                </div>
+
+                <label class="mf-checkbox" id="mf-tls-row">
+                  <input id="mf-ignore-tls" type="checkbox" />
+                  <span data-i18n="mount.ignoreTls">忽略自签名 HTTPS 证书校验（内网 NAS 常用）</span>
+                </label>
+              </div>
+
+              <p class="mount-test-status" id="mf-test-status" hidden></p>
+
+              <div class="mount-form-actions">
+                <button type="button" class="mount-btn secondary" id="btn-mf-test" data-i18n="mount.testBtn">测试连接</button>
+                <div class="mount-form-actions-right">
+                  <button type="button" class="mount-btn secondary" id="btn-mf-cancel" data-i18n="mount.cancelBtn">取消</button>
+                  <button type="button" class="mount-btn primary" id="btn-mf-save" data-i18n="mount.saveBtn">保存并浏览</button>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
       </div>
     </div>
 
@@ -398,7 +531,7 @@
       <div class="drop-card">
         <div class="drop-ring"></div>
         <p class="drop-title" data-i18n="drop.title">松开以载入影片</p>
-        <p class="drop-sub">MP4 · WebM · MKV · Torrent</p>
+        <p class="drop-sub">MP4 · MKV · WebM · MOV · SRT · ASS</p>
       </div>
     </div>
   </main>

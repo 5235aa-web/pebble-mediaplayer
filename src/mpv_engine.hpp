@@ -68,7 +68,7 @@ class MpvEngine {
     std::function<void(std::string_view title, std::string_view hdr_label, double duration,
                        const std::vector<ChapterItem>&)> on_file_ready;
     std::function<void(std::string_view text)> on_osd;
-    std::function<void(std::string_view uri_or_path)> on_torrent_requested;
+    std::function<void(std::string_view mount_uri)> on_mount_requested;
   };
 
   MpvEngine() = default;
@@ -86,7 +86,10 @@ class MpvEngine {
   void load_files(const std::vector<std::wstring>& paths, bool replace = true);
   void load_url(std::string_view url);
   void load_stream(std::string_view stream_url, std::string_view display_title,
-                   std::string_view playlist_source_uri = {}, std::string_view playlist_meta = "STREAM");
+                   std::string_view playlist_source_uri = {}, std::string_view playlist_meta = "STREAM",
+                   const std::vector<std::string>& http_headers = {}, std::string_view user_agent = {},
+                   bool ignore_tls_errors = false, const std::vector<std::string>& subtitle_urls = {});
+  void queue_playlist_items(const std::vector<PlaylistItem>& items);
   void stop_playback();
   [[nodiscard]] static bool is_subtitle_file(const std::filesystem::path& p);
   void play_playlist_index(int index);
@@ -139,12 +142,15 @@ class MpvEngine {
   void emit_playback_state(bool force = false);
   void emit_telemetry();
   void set_option_or_throw(const char* name, const char* value);
+  void apply_network_options(const std::vector<std::string>& http_headers, std::string_view user_agent,
+                             bool ignore_tls_errors);
   int upsert_playlist_item(PlaylistItem item);
   void load_state();
 
   mpv_handle* mpv_ = nullptr;
   HWND notify_hwnd_ = nullptr;
   Callbacks callbacks_{};
+  std::vector<std::string> pending_stream_subtitles_{};
 
   PlaybackSnapshot playback_{};
   TelemetrySnapshot telemetry_{};

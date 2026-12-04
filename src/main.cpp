@@ -1,4 +1,5 @@
 #include "player_window.hpp"
+#include "shell_integration.hpp"
 
 #include <ole2.h>
 #include <shellapi.h>
@@ -30,14 +31,33 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   }
 
   std::vector<std::wstring> initial_files;
+  bool do_register_shell = false;
+  bool do_unregister_shell = false;
   int argc = 0;
   if (LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc)) {
     for (int i = 1; i < argc; ++i) {
-      if (argv[i] && argv[i][0] != L'-') {
+      if (!argv[i]) continue;
+      const std::wstring_view arg(argv[i]);
+      if (arg == L"--register-shell") {
+        do_register_shell = true;
+      } else if (arg == L"--unregister-shell") {
+        do_unregister_shell = true;
+      } else if (argv[i][0] != L'-') {
         initial_files.emplace_back(argv[i]);
       }
     }
     LocalFree(argv);
+  }
+
+  if (do_register_shell) {
+    const auto res = pebble::register_shell_integration();
+    OleUninitialize();
+    return res ? 0 : 1;
+  }
+  if (do_unregister_shell) {
+    const auto res = pebble::unregister_shell_integration();
+    OleUninitialize();
+    return res ? 0 : 1;
   }
 
   {

@@ -10,7 +10,7 @@
 namespace pebble {
 
 inline constexpr UINT WM_APP_MPV_WAKEUP = WM_APP + 101;
-inline constexpr UINT WM_APP_TORRENT_WAKEUP = WM_APP + 102;
+inline constexpr UINT WM_APP_MOUNT_WAKEUP = WM_APP + 102;
 
 [[nodiscard]] inline std::wstring to_wide(std::string_view utf8) {
   if (utf8.empty()) return {};

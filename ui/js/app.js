@@ -155,20 +155,24 @@
     popoverTab: 'sub',
     playlistOpen: false,
     paletteOpen: false,
-    torrentPickerOpen: false,
-    torrent: {
-      active: false,
-      phase: 'idle',
-      title: '',
+    mountModalOpen: false,
+    mount: {
+      mounts: [],
+      selectedId: localStorage.getItem('pebble.lastMountId') || '',
+      currentPath: '/',
+      lastPaths: {},
+      entries: [],
       subtitleCount: 0,
-      files: [],
-      activeFileIndex: -1,
-      downloadRate: 0,
-      peers: 0,
-      seeds: 0,
-      progress: 0,
-      videoCount: 0,
-      segments: []
+      loading: false,
+      error: '',
+      view: 'browser',
+      editingId: '',
+      formProtocol: 'webdav',
+      queueFolder: localStorage.getItem('pebble.mountQueueFolder') !== '0',
+      activeReqId: '',
+      activeTestReqId: '',
+      reqSeq: 0,
+      entryIndex: 0
     },
     debugHitTest: false,
     scrubbing: false
@@ -212,6 +216,8 @@
     timelineAbRange: document.getElementById('timeline-ab-range'),
     ambientEdgeFill: document.getElementById('ambient-edge-fill'),
     btnPlay: document.getElementById('btn-play'),
+    btnStop: document.getElementById('btn-stop'),
+    btnMount: document.getElementById('btn-mount'),
     btnPrev: document.getElementById('btn-prev'),
     btnNext: document.getElementById('btn-next'),
     btnMute: document.getElementById('btn-mute'),
@@ -255,15 +261,40 @@
     pebbleTip: document.getElementById('pebble-tip'),
     pebbleTipLabel: document.getElementById('pebble-tip-label'),
     pebbleTipKbd: document.getElementById('pebble-tip-kbd'),
-    torrentPill: document.getElementById('torrent-pill'),
-    torrentStatusText: document.getElementById('torrent-status-text'),
-    btnTorrentFiles: document.getElementById('btn-torrent-files'),
-    btnTorrentStop: document.getElementById('btn-torrent-stop'),
-    torrentBackdrop: document.getElementById('torrent-backdrop'),
-    torrentModal: document.getElementById('torrent-modal'),
-    torrentModalTitle: document.getElementById('torrent-modal-title'),
-    torrentModalSub: document.getElementById('torrent-modal-sub'),
-    torrentFileList: document.getElementById('torrent-file-list')
+    mountBackdrop: document.getElementById('mount-backdrop'),
+    mountModal: document.getElementById('mount-modal'),
+    btnMountClose: document.getElementById('btn-mount-close'),
+    btnMountAdd: document.getElementById('btn-mount-add'),
+    mountList: document.getElementById('mount-list'),
+    mountUrlInput: document.getElementById('mount-url-input'),
+    btnMountUrlGo: document.getElementById('btn-mount-url-go'),
+    mountBrowserView: document.getElementById('mount-browser-view'),
+    btnMountUp: document.getElementById('btn-mount-up'),
+    mountBreadcrumbs: document.getElementById('mount-breadcrumbs'),
+    btnMountRefresh: document.getElementById('btn-mount-refresh'),
+    mountFilterInput: document.getElementById('mount-filter-input'),
+    btnMountQueueFolder: document.getElementById('btn-mount-queue-folder'),
+    mountBrowserMeta: document.getElementById('mount-browser-meta'),
+    mountBrowserState: document.getElementById('mount-browser-state'),
+    mountEntryList: document.getElementById('mount-entry-list'),
+    mountFormView: document.getElementById('mount-form-view'),
+    mountFormTitle: document.getElementById('mount-form-title'),
+    mountProtoTabs: document.getElementById('mount-proto-tabs'),
+    mfName: document.getElementById('mf-name'),
+    mfUrl: document.getElementById('mf-url'),
+    mfUrlLabel: document.getElementById('mf-url-label'),
+    mfBasepath: document.getElementById('mf-basepath'),
+    mfUa: document.getElementById('mf-ua'),
+    mfUser: document.getElementById('mf-user'),
+    mfPass: document.getElementById('mf-pass'),
+    mfTokenField: document.getElementById('mf-token-field'),
+    mfToken: document.getElementById('mf-token'),
+    mfTlsRow: document.getElementById('mf-tls-row'),
+    mfIgnoreTls: document.getElementById('mf-ignore-tls'),
+    mfTestStatus: document.getElementById('mf-test-status'),
+    btnMfTest: document.getElementById('btn-mf-test'),
+    btnMfCancel: document.getElementById('btn-mf-cancel'),
+    btnMfSave: document.getElementById('btn-mf-save')
   };
 
   if (isWebViewHost) {
@@ -358,6 +389,14 @@
     renderPlaylist();
     if (state.popoverOpen) renderPopover();
     if (state.paletteOpen) renderPaletteList();
+    if (state.mountModalOpen) {
+      renderMountList();
+      if (state.mount.view === 'form') {
+        updateFormProtocolFields(state.mount.formProtocol);
+      } else {
+        renderMountBrowser();
+      }
+    }
     syncUi();
 
     if (announce) {
@@ -536,7 +575,7 @@
       !state.popoverOpen &&
       !state.playlistOpen &&
       !state.paletteOpen &&
-      !state.torrentPickerOpen &&
+      !state.mountModalOpen &&
       !state.telemetryOpen &&
       !state.themeStudioOpen &&
       !state.scrubbing
@@ -559,7 +598,7 @@
       state.popoverOpen ||
       state.playlistOpen ||
       state.paletteOpen ||
-      state.torrentPickerOpen ||
+      state.mountModalOpen ||
       state.telemetryOpen ||
       state.themeStudioOpen
     ) {
@@ -572,7 +611,7 @@
       !state.popoverOpen &&
       !state.playlistOpen &&
       !state.paletteOpen &&
-      !state.torrentPickerOpen &&
+      !state.mountModalOpen &&
       !state.telemetryOpen &&
       !state.themeStudioOpen &&
       !state.scrubbing
@@ -613,7 +652,7 @@
   // Native window drag across top bar (and empty stage before media is loaded)
   window.addEventListener('pointerdown', (e) => {
     if (!isWebViewHost || e.button !== 0) return;
-    if (e.target.closest('button, input, label, .hdr-badge, .pebble-dock, .popover-panel, .telemetry-card, .theme-studio, .playlist-drawer, .command-palette, .torrent-pill, .torrent-modal')) {
+    if (e.target.closest('button, input, label, .hdr-badge, .pebble-dock, .popover-panel, .telemetry-card, .theme-studio, .playlist-drawer, .command-palette, .mount-modal')) {
       return;
     }
     if (e.clientY <= 72 || !state.hasMedia) {
@@ -729,33 +768,9 @@
   // ------------------------------------------------------------------------
   // Playback & Render Sync
   // ------------------------------------------------------------------------
-  let lastSegmentSig = '';
-
   function renderBufferedBar() {
-    const segs = state.torrent.active && Array.isArray(state.torrent.segments) ? state.torrent.segments : null;
-    if (segs && segs.length > 0) {
-      el.timelineBuffered.classList.add('segmented');
-      el.timelineBuffered.style.width = '100%';
-      const sig = segs.map((s) => `${s[0].toFixed(2)}:${s[1].toFixed(2)}`).join('|');
-      if (sig !== lastSegmentSig) {
-        lastSegmentSig = sig;
-        el.timelineBuffered.innerHTML = '';
-        for (const [startPct, endPct] of segs) {
-          const span = document.createElement('span');
-          span.className = 'timeline-buf-seg';
-          span.style.left = `${clamp(startPct, 0, 100)}%`;
-          span.style.width = `${clamp(endPct - startPct, 0.3, 100)}%`;
-          el.timelineBuffered.appendChild(span);
-        }
-      }
-    } else {
-      if (lastSegmentSig !== '') {
-        lastSegmentSig = '';
-        el.timelineBuffered.innerHTML = '';
-      }
-      el.timelineBuffered.classList.remove('segmented');
-      el.timelineBuffered.style.width = `${clamp(state.buffered, 0, 100)}%`;
-    }
+    el.timelineBuffered.classList.remove('segmented');
+    el.timelineBuffered.style.width = `${clamp(state.buffered, 0, 100)}%`;
   }
 
   function syncUi() {
@@ -1114,6 +1129,12 @@
   // Controls Wiring
   // ------------------------------------------------------------------------
   el.btnPlay.addEventListener('click', () => togglePlay(false));
+  if (el.btnStop) {
+    el.btnStop.addEventListener('click', () => stopPlayback());
+  }
+  if (el.btnMount) {
+    el.btnMount.addEventListener('click', () => toggleMountModal(true));
+  }
   el.btnPrev.addEventListener('click', () => stepSeek(-1));
   el.btnNext.addEventListener('click', () => stepSeek(1));
   const openSeekStepConfig = (e) => {
@@ -1774,7 +1795,7 @@
   });
 
   window.addEventListener('dblclick', (e) => {
-    if (e.target.closest('button, input, label, .hdr-badge, .pebble-dock, .popover-panel, .telemetry-card, .theme-studio, .playlist-drawer, .command-palette, .torrent-pill, .torrent-modal')) {
+    if (e.target.closest('button, input, label, .hdr-badge, .pebble-dock, .popover-panel, .telemetry-card, .theme-studio, .playlist-drawer, .command-palette, .mount-modal')) {
       return;
     }
     clearTimeout(clickTimer);
@@ -1801,6 +1822,7 @@
   function buildCommands() {
     const cmds = [
       { label: t('cmd.openFile'), hint: 'Ctrl+O', run: triggerOpenFile },
+      { label: t('cmd.openMount'), hint: 'Ctrl+U', run: () => toggleMountModal(true) },
       { label: t('cmd.openSub'), hint: 'Sub', run: () => bridge.send('open_subtitle_dialog') },
       { label: t('cmd.play'), hint: 'Space', run: () => togglePlay(true) },
       { label: t('cmd.screenshot'), hint: 'S', run: () => bridge.send('take_screenshot') },
@@ -1829,6 +1851,13 @@
       }
     ];
 
+    if (isWebViewHost) {
+      cmds.push(
+        { label: t('cmd.registerShell'), hint: 'Shell', run: () => bridge.send('register_shell') },
+        { label: t('cmd.unregisterShell'), hint: 'Shell', run: () => bridge.send('unregister_shell') }
+      );
+    }
+
     if (!state.usingLocalVideo && state.chapters.length > 0) {
       for (const ch of state.chapters) {
         cmds.push({
@@ -1841,12 +1870,6 @@
         });
       }
     }
-    if (state.torrent.active) {
-      if (state.torrent.files.length > 1) {
-        cmds.unshift({ label: t('cmd.torrentFiles'), hint: 'Torrent', run: () => toggleTorrentPicker(true) });
-      }
-      cmds.push({ label: t('cmd.torrentStop'), hint: 'Stop', run: stopTorrent });
-    }
     return cmds;
   }
 
@@ -1855,9 +1878,7 @@
 
   function isMediaUrlOrPath(raw) {
     return (
-      /^magnet:\?/i.test(raw) ||
-      /\.torrent$/i.test(raw) ||
-      /^(https?|rtsp|rtmp|smb|file):\/\//i.test(raw) ||
+      /^(https?|rtsp|rtmp|smb|file|pebble-mount):\/\//i.test(raw) ||
       /^[a-zA-Z]:[\\/]/.test(raw) ||
       raw.startsWith('\\\\')
     );
@@ -1898,25 +1919,6 @@
   function togglePalette(force) {
     state.paletteOpen = force ?? !state.paletteOpen;
     el.paletteBackdrop.classList.toggle('open', state.paletteOpen);
-    if (state.torrentPickerOpen) {
-      const files = state.torrent.files || [];
-      if (e.key === 'Escape') {
-        toggleTorrentPicker(false);
-      } else if (e.key === 'ArrowDown' && files.length > 0) {
-        e.preventDefault();
-        torrentPickerIndex = (torrentPickerIndex + 1) % files.length;
-        renderTorrentPicker();
-      } else if (e.key === 'ArrowUp' && files.length > 0) {
-        e.preventDefault();
-        torrentPickerIndex = (torrentPickerIndex - 1 + files.length) % files.length;
-        renderTorrentPicker();
-      } else if (e.key === 'Enter' && files[torrentPickerIndex]) {
-        e.preventDefault();
-        selectTorrentFile(files[torrentPickerIndex].index);
-      }
-      return;
-    }
-
     if (state.paletteOpen) {
       el.paletteInput.value = '';
       paletteIndex = 0;
@@ -1937,7 +1939,7 @@
   });
 
   window.addEventListener('paste', (e) => {
-    if (!isWebViewHost || state.paletteOpen || e.target?.tagName === 'INPUT') return;
+    if (!isWebViewHost || state.paletteOpen || state.mountModalOpen || e.target?.tagName === 'INPUT') return;
     const text = (e.clipboardData?.getData('text') || '').trim().replace(/^["']|["']$/g, '');
     if (text && isMediaUrlOrPath(text)) {
       bridge.send('open_url', { url: text });
@@ -1948,6 +1950,52 @@
   // Keyboard Shortcuts
   // ------------------------------------------------------------------------
   window.addEventListener('keydown', (e) => {
+    if (state.mountModalOpen) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        if (state.mount.view === 'form') {
+          showMountBrowserView();
+        } else {
+          toggleMountModal(false);
+        }
+        return;
+      }
+      if (e.target && e.target.tagName === 'INPUT') {
+        if (e.key === 'Enter') {
+          if (e.target === el.mountUrlInput) {
+            e.preventDefault();
+            submitDirectStreamUrl();
+          } else if (e.target === el.mountFilterInput) {
+            e.preventDefault();
+            activateMountEntryAt(state.mount.entryIndex);
+          } else if (state.mount.view === 'form') {
+            e.preventDefault();
+            saveMountForm();
+          }
+        }
+        return;
+      }
+      if (state.mount.view === 'browser') {
+        const list = getFilteredMountEntries();
+        if (e.key === 'ArrowDown' && list.length > 0) {
+          e.preventDefault();
+          state.mount.entryIndex = (state.mount.entryIndex + 1) % list.length;
+          renderMountEntries();
+        } else if (e.key === 'ArrowUp' && list.length > 0) {
+          e.preventDefault();
+          state.mount.entryIndex = (state.mount.entryIndex - 1 + list.length) % list.length;
+          renderMountEntries();
+        } else if (e.key === 'Enter') {
+          e.preventDefault();
+          activateMountEntryAt(state.mount.entryIndex);
+        } else if (e.key === 'Backspace') {
+          e.preventDefault();
+          navigateMountUp();
+        }
+      }
+      return;
+    }
+
     if (e.target && e.target.tagName === 'INPUT' && !state.paletteOpen) {
       if (e.key === 'Escape' || e.key === 'Enter') e.target.blur();
       return;
@@ -1957,28 +2005,14 @@
       togglePalette();
       return;
     }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'u') {
+      e.preventDefault();
+      toggleMountModal(true);
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
       e.preventDefault();
       triggerOpenFile();
-      return;
-    }
-
-    if (state.torrentPickerOpen) {
-      const files = state.torrent.files || [];
-      if (e.key === 'Escape') {
-        toggleTorrentPicker(false);
-      } else if (e.key === 'ArrowDown' && files.length > 0) {
-        e.preventDefault();
-        torrentPickerIndex = (torrentPickerIndex + 1) % files.length;
-        renderTorrentPicker();
-      } else if (e.key === 'ArrowUp' && files.length > 0) {
-        e.preventDefault();
-        torrentPickerIndex = (torrentPickerIndex - 1 + files.length) % files.length;
-        renderTorrentPicker();
-      } else if (e.key === 'Enter' && files[torrentPickerIndex]) {
-        e.preventDefault();
-        selectTorrentFile(files[torrentPickerIndex].index);
-      }
       return;
     }
 
@@ -2200,10 +2234,8 @@
   });
 
   // ------------------------------------------------------------------------
-  // Torrent P2P Streaming UI & Multi-File Picker
+  // Network Mount Hub (WebDAV / AList / SMB / HTTP Index)
   // ------------------------------------------------------------------------
-  let torrentPickerIndex = 0;
-
   function formatBytes(bytes) {
     if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
     const units = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -2212,154 +2244,511 @@
     return `${val >= 100 ? val.toFixed(0) : val >= 10 ? val.toFixed(1) : val.toFixed(2)} ${units[exp]}`;
   }
 
-  function formatSpeed(bytesPerSec) {
-    if (!Number.isFinite(bytesPerSec) || bytesPerSec <= 0) return '0 KB/s';
-    if (bytesPerSec < 1024 * 1024) return `${Math.max(1, Math.round(bytesPerSec / 1024))} KB/s`;
-    return `${(bytesPerSec / (1024 * 1024)).toFixed(1)} MB/s`;
+  function nextMountReqId() {
+    state.mount.reqSeq += 1;
+    return `mreq_${Date.now()}_${state.mount.reqSeq}`;
   }
 
-  function renderTorrentPicker() {
-    if (!el.torrentFileList) return;
-    const files = state.torrent.files || [];
-    el.torrentModalTitle.textContent = state.torrent.title || t('torrent.pickerTitle');
-    const subParts = [t('torrent.pickerCount', { count: files.length })];
-    if (state.torrent.subtitleCount > 0) {
-      subParts.push(t('torrent.pickerSubs', { count: state.torrent.subtitleCount }));
-    }
-    el.torrentModalSub.textContent = subParts.join(' · ');
+  function protoBadgeText(proto) {
+    if (proto === 'alist') return 'AList';
+    if (proto === 'smb') return 'SMB';
+    if (proto === 'http') return 'HTTP';
+    return 'WebDAV';
+  }
 
-    el.torrentFileList.innerHTML = '';
-    files.forEach((f, idx) => {
+  function updateFormProtocolFields(proto) {
+    state.mount.formProtocol = proto;
+    if (el.mountProtoTabs) {
+      el.mountProtoTabs.querySelectorAll('.mount-proto-btn').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.proto === proto);
+      });
+    }
+    if (el.mfUrlLabel) {
+      el.mfUrlLabel.textContent = proto === 'smb' ? t('mount.fieldSmbUrl') : t('mount.fieldUrl');
+    }
+    if (el.mfUrl) {
+      if (proto === 'webdav') el.mfUrl.placeholder = 'https://192.168.1.100:5006/dav';
+      else if (proto === 'alist') el.mfUrl.placeholder = 'http://127.0.0.1:5244';
+      else if (proto === 'smb') el.mfUrl.placeholder = '\\\\192.168.1.100\\Media';
+      else el.mfUrl.placeholder = 'https://files.example.com/movies/';
+    }
+    if (el.mfTokenField) el.mfTokenField.hidden = proto !== 'alist';
+    if (el.mfTlsRow) el.mfTlsRow.hidden = proto === 'smb';
+    if (el.mfUaField) el.mfUaField.hidden = proto === 'smb';
+  }
+
+  function showMountFormView(profile = null) {
+    state.mount.view = 'form';
+    state.mount.editingId = profile ? profile.id : '';
+    if (el.mountBrowserView) el.mountBrowserView.hidden = true;
+    if (el.mountFormView) el.mountFormView.hidden = false;
+    if (el.mountFormTitle) {
+      el.mountFormTitle.textContent = profile ? t('mount.formEditTitle') : t('mount.formAddTitle');
+    }
+    const proto = profile ? (profile.protocol || 'webdav') : 'webdav';
+    updateFormProtocolFields(proto);
+    if (el.mfName) el.mfName.value = profile ? (profile.name || '') : '';
+    if (el.mfUrl) el.mfUrl.value = profile ? (profile.url || '') : '';
+    if (el.mfBasepath) el.mfBasepath.value = profile ? (profile.basePath || '/') : '/';
+    if (el.mfUa) el.mfUa.value = profile ? (profile.userAgent || '') : '';
+    if (el.mfUser) el.mfUser.value = profile ? (profile.username || '') : '';
+    if (el.mfPass) el.mfPass.value = profile ? (profile.password || '') : '';
+    if (el.mfToken) el.mfToken.value = profile ? (profile.token || '') : '';
+    if (el.mfIgnoreTls) el.mfIgnoreTls.checked = profile ? Boolean(profile.ignoreTls) : false;
+    if (el.mfTestStatus) {
+      el.mfTestStatus.hidden = true;
+      el.mfTestStatus.className = 'mount-test-status';
+      el.mfTestStatus.textContent = '';
+    }
+    requestAnimationFrame(() => el.mfName?.focus());
+    bridge.syncHitRects();
+  }
+
+  function showMountBrowserView() {
+    state.mount.view = 'browser';
+    if (el.mountFormView) el.mountFormView.hidden = true;
+    if (el.mountBrowserView) el.mountBrowserView.hidden = false;
+    renderMountBrowser();
+    bridge.syncHitRects();
+  }
+
+  function collectMountFormProfile() {
+    return {
+      id: state.mount.editingId || '',
+      name: (el.mfName?.value || '').trim(),
+      protocol: state.mount.formProtocol,
+      url: (el.mfUrl?.value || '').trim(),
+      basePath: (el.mfBasepath?.value || '/').trim() || '/',
+      username: el.mfUser?.value || '',
+      password: el.mfPass?.value || '',
+      token: el.mfToken?.value || '',
+      ignoreTls: Boolean(el.mfIgnoreTls?.checked),
+      userAgent: (el.mfUa?.value || '').trim()
+    };
+  }
+
+  function testMountForm() {
+    const profile = collectMountFormProfile();
+    if (!profile.url) {
+      if (el.mfTestStatus) {
+        el.mfTestStatus.textContent = t('mount.urlRequired');
+        el.mfTestStatus.className = 'mount-test-status err';
+        el.mfTestStatus.hidden = false;
+      }
+      el.mfUrl?.focus();
+      return;
+    }
+    const reqId = nextMountReqId();
+    state.mount.activeTestReqId = reqId;
+    if (el.mfTestStatus) {
+      el.mfTestStatus.textContent = t('mount.testing');
+      el.mfTestStatus.className = 'mount-test-status';
+      el.mfTestStatus.hidden = false;
+    }
+    bridge.send('mount_test', { ...profile, requestId: reqId });
+  }
+
+  function saveMountForm() {
+    const profile = collectMountFormProfile();
+    if (!profile.url) {
+      if (el.mfTestStatus) {
+        el.mfTestStatus.textContent = t('mount.urlRequired');
+        el.mfTestStatus.className = 'mount-test-status err';
+        el.mfTestStatus.hidden = false;
+      }
+      el.mfUrl?.focus();
+      return;
+    }
+    bridge.send('mount_save', profile);
+  }
+
+  function renderMountList() {
+    if (!el.mountList) return;
+    el.mountList.innerHTML = '';
+    const mounts = state.mount.mounts || [];
+    if (mounts.length === 0) {
+      const empty = document.createElement('li');
+      empty.className = 'mount-empty-side';
+      empty.textContent = t('mount.emptyMounts');
+      el.mountList.appendChild(empty);
+      return;
+    }
+
+    mounts.forEach((m) => {
       const li = document.createElement('li');
-      const isPlaying = f.index === state.torrent.activeFileIndex;
-      li.className = `torrent-file-item ${idx === torrentPickerIndex ? 'active' : ''} ${isPlaying ? 'playing' : ''}`;
+      const isSelected = m.id === state.mount.selectedId;
+      li.className = `mount-card ${isSelected ? 'active' : ''}`;
       li.innerHTML = `
-        <div class="torrent-file-main">
-          <span class="torrent-file-name"></span>
-          <span class="torrent-file-path"></span>
+        <div class="mount-card-top">
+          <span class="mount-card-name"></span>
+          <span class="mount-proto-badge"></span>
         </div>
-        <span class="torrent-file-size"></span>
+        <span class="mount-card-url"></span>
+        <div class="mount-card-actions">
+          <button type="button" class="mount-mini-link" data-act="edit"></button>
+          <button type="button" class="mount-mini-link danger" data-act="del"></button>
+        </div>
       `;
-      li.querySelector('.torrent-file-name').textContent = f.name;
-      const showRel = f.path && f.path !== f.name;
-      const pathEl = li.querySelector('.torrent-file-path');
-      pathEl.textContent = showRel ? f.path : '';
-      pathEl.hidden = !showRel;
-      li.querySelector('.torrent-file-size').textContent = formatBytes(f.sizeBytes);
-      li.addEventListener('click', () => selectTorrentFile(f.index));
-      el.torrentFileList.appendChild(li);
+      li.querySelector('.mount-card-name').textContent = m.name || m.url;
+      li.querySelector('.mount-proto-badge').textContent = protoBadgeText(m.protocol);
+      li.querySelector('.mount-card-url').textContent = m.url;
+      const editBtn = li.querySelector('[data-act="edit"]');
+      const delBtn = li.querySelector('[data-act="del"]');
+      editBtn.textContent = t('mount.edit');
+      delBtn.textContent = t('mount.delete');
+
+      editBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        showMountFormView(m);
+      });
+      delBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        bridge.send('mount_delete', { id: m.id });
+        if (state.mount.selectedId === m.id) {
+          state.mount.selectedId = '';
+          state.mount.entries = [];
+          state.mount.error = '';
+          renderMountBrowser();
+        }
+      });
+      li.addEventListener('click', () => selectMount(m.id));
+      el.mountList.appendChild(li);
     });
   }
 
-  function toggleTorrentPicker(force) {
-    state.torrentPickerOpen = force ?? !state.torrentPickerOpen;
-    if (el.torrentBackdrop) {
-      el.torrentBackdrop.classList.toggle('open', state.torrentPickerOpen);
+  function selectMount(mountId, pathOverride = null) {
+    state.mount.selectedId = mountId;
+    localStorage.setItem('pebble.lastMountId', mountId);
+    const targetPath = pathOverride ?? state.mount.lastPaths[mountId] ?? '/';
+    showMountBrowserView();
+    renderMountList();
+    browseMountPath(mountId, targetPath);
+  }
+
+  function browseMountPath(mountId, path) {
+    if (!mountId) return;
+    const normPath = path || '/';
+    state.mount.currentPath = normPath;
+    state.mount.lastPaths[mountId] = normPath;
+    state.mount.loading = true;
+    state.mount.error = '';
+    state.mount.entries = [];
+    state.mount.entryIndex = 0;
+    if (el.mountFilterInput) el.mountFilterInput.value = '';
+    const reqId = nextMountReqId();
+    state.mount.activeReqId = reqId;
+    renderMountBrowser();
+    bridge.send('mount_browse', { mountId, path: normPath, requestId: reqId });
+  }
+
+  function navigateMountUp() {
+    if (!state.mount.selectedId) return;
+    const cur = state.mount.currentPath || '/';
+    if (cur === '/') return;
+    const idx = cur.lastIndexOf('/');
+    const parent = idx <= 0 ? '/' : cur.slice(0, idx);
+    browseMountPath(state.mount.selectedId, parent);
+  }
+
+  function getFilteredMountEntries() {
+    const entries = state.mount.entries || [];
+    const q = (el.mountFilterInput?.value || '').trim().toLowerCase();
+    if (!q) return entries;
+    return entries.filter((item) => item.name.toLowerCase().includes(q));
+  }
+
+  function renderMountBreadcrumbs() {
+    if (!el.mountBreadcrumbs) return;
+    el.mountBreadcrumbs.innerHTML = '';
+    const activeMount = (state.mount.mounts || []).find((m) => m.id === state.mount.selectedId);
+    if (!activeMount) return;
+
+    const cur = state.mount.currentPath || '/';
+    const parts = cur === '/' ? [] : cur.split('/').filter(Boolean);
+
+    const addCrumb = (label, targetPath, isLast) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `mount-crumb ${isLast ? 'current' : ''}`;
+      btn.textContent = label;
+      if (!isLast) {
+        btn.addEventListener('click', () => browseMountPath(activeMount.id, targetPath));
+      }
+      el.mountBreadcrumbs.appendChild(btn);
+    };
+
+    addCrumb(activeMount.name || '/', '/', parts.length === 0);
+    let acc = '';
+    parts.forEach((seg, idx) => {
+      const sep = document.createElement('span');
+      sep.className = 'mount-crumb-sep';
+      sep.textContent = '/';
+      el.mountBreadcrumbs.appendChild(sep);
+      acc += `/${seg}`;
+      addCrumb(seg, acc, idx === parts.length - 1);
+    });
+  }
+
+  function activateMountEntry(entry) {
+    if (!entry || !state.mount.selectedId) return;
+    if (entry.isDir) {
+      browseMountPath(state.mount.selectedId, entry.path);
+      return;
     }
-    if (state.torrentPickerOpen) {
-      const activeIdx = (state.torrent.files || []).findIndex((f) => f.index === state.torrent.activeFileIndex);
-      torrentPickerIndex = activeIdx >= 0 ? activeIdx : 0;
-      renderTorrentPicker();
+    toggleMountModal(false);
+    showOsd(t('osd.connecting', { target: trackShortName(entry.name) }));
+    bridge.send('mount_play', {
+      mountId: state.mount.selectedId,
+      path: entry.path,
+      queueFolder: state.mount.queueFolder
+    });
+  }
+
+  function activateMountEntryAt(idx) {
+    const list = getFilteredMountEntries();
+    if (idx >= 0 && idx < list.length) {
+      activateMountEntry(list[idx]);
+    }
+  }
+
+  function renderMountEntries() {
+    if (!el.mountEntryList || !el.mountBrowserState) return;
+    const list = getFilteredMountEntries();
+    el.mountEntryList.innerHTML = '';
+
+    if (!state.mount.selectedId) {
+      el.mountBrowserState.hidden = false;
+      el.mountBrowserState.className = 'mount-state-box';
+      el.mountBrowserState.textContent = t('mount.selectPrompt');
+      return;
+    }
+    if (state.mount.loading) {
+      el.mountBrowserState.hidden = false;
+      el.mountBrowserState.className = 'mount-state-box';
+      el.mountBrowserState.textContent = t('mount.loading');
+      return;
+    }
+    if (state.mount.error) {
+      el.mountBrowserState.hidden = false;
+      el.mountBrowserState.className = 'mount-state-box error';
+      el.mountBrowserState.innerHTML = '';
+      const msgSpan = document.createElement('span');
+      msgSpan.textContent = state.mount.error;
+      const retryBtn = document.createElement('button');
+      retryBtn.type = 'button';
+      retryBtn.className = 'mount-chip-btn';
+      retryBtn.textContent = t('mount.retry');
+      retryBtn.addEventListener('click', () => browseMountPath(state.mount.selectedId, state.mount.currentPath));
+      el.mountBrowserState.appendChild(msgSpan);
+      el.mountBrowserState.appendChild(retryBtn);
+      return;
+    }
+    if (list.length === 0) {
+      el.mountBrowserState.hidden = false;
+      el.mountBrowserState.className = 'mount-state-box';
+      el.mountBrowserState.textContent = t('mount.emptyDir');
+      return;
+    }
+
+    el.mountBrowserState.hidden = true;
+    state.mount.entryIndex = clamp(state.mount.entryIndex, 0, list.length - 1);
+
+    list.forEach((entry, idx) => {
+      const li = document.createElement('li');
+      li.className = `mount-entry ${entry.isDir ? 'dir' : 'media'} ${idx === state.mount.entryIndex ? 'active' : ''}`;
+      li.title = entry.name;
+
+      const iconSvg = entry.isDir
+        ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4.2l1.8 2H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>'
+        : '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.6c0-.8.9-1.3 1.6-.9l9.7 6.4c.6.4.6 1.4 0 1.8l-9.7 6.4c-.7.4-1.6-.1-1.6-.9V5.6z"/></svg>';
+
+      li.innerHTML = `
+        <span class="mount-entry-icon">${iconSvg}</span>
+        <span class="mount-entry-name"></span>
+        <span class="mount-entry-ext" hidden></span>
+        <span class="mount-entry-size"></span>
+      `;
+      li.querySelector('.mount-entry-name').textContent = entry.name;
+      const extEl = li.querySelector('.mount-entry-ext');
+      if (!entry.isDir && entry.ext) {
+        extEl.textContent = entry.ext;
+        extEl.hidden = false;
+      }
+      li.querySelector('.mount-entry-size').textContent = !entry.isDir && entry.sizeBytes > 0 ? formatBytes(entry.sizeBytes) : '';
+      li.addEventListener('click', () => activateMountEntry(entry));
+      el.mountEntryList.appendChild(li);
+    });
+  }
+
+  function renderMountBrowser() {
+    if (el.btnMountUp) {
+      el.btnMountUp.disabled = !state.mount.selectedId || (state.mount.currentPath || '/') === '/';
+    }
+    if (el.btnMountRefresh) {
+      el.btnMountRefresh.disabled = !state.mount.selectedId || state.mount.loading;
+    }
+    if (el.btnMountQueueFolder) {
+      el.btnMountQueueFolder.classList.toggle('active', state.mount.queueFolder);
+    }
+    renderMountBreadcrumbs();
+    if (el.mountBrowserMeta) {
+      if (!state.mount.selectedId || state.mount.loading || state.mount.error) {
+        el.mountBrowserMeta.textContent = '';
+      } else {
+        const dirs = state.mount.entries.filter((e) => e.isDir).length;
+        const media = state.mount.entries.length - dirs;
+        const parts = [t('mount.dirStats', { dirs, media })];
+        if (state.mount.subtitleCount > 0) {
+          parts.push(t('mount.subStats', { subs: state.mount.subtitleCount }));
+        }
+        el.mountBrowserMeta.textContent = parts.join(' · ');
+      }
+    }
+    renderMountEntries();
+  }
+
+  function toggleMountModal(force) {
+    state.mountModalOpen = force ?? !state.mountModalOpen;
+    if (el.mountBackdrop) {
+      el.mountBackdrop.classList.toggle('open', state.mountModalOpen);
+      el.mountBackdrop.setAttribute('aria-hidden', state.mountModalOpen ? 'false' : 'true');
+    }
+    if (state.mountModalOpen) {
+      if (state.mount.mounts.length === 0) {
+        showMountFormView(null);
+      } else {
+        showMountBrowserView();
+        renderMountList();
+        const hasSelected = state.mount.mounts.some((m) => m.id === state.mount.selectedId);
+        if (!hasSelected) {
+          selectMount(state.mount.mounts[0].id);
+        } else if (state.mount.entries.length === 0 && !state.mount.loading) {
+          browseMountPath(state.mount.selectedId, state.mount.currentPath || '/');
+        }
+      }
     }
     wakeUi();
     bridge.syncHitRects();
   }
 
-  function selectTorrentFile(fileIndex) {
-    state.torrent.activeFileIndex = fileIndex;
-    toggleTorrentPicker(false);
-    bridge.send('torrent_select_file', { fileIndex });
+  function submitDirectStreamUrl() {
+    if (!el.mountUrlInput) return;
+    const raw = el.mountUrlInput.value.trim().replace(/^["']|["']$/g, '');
+    if (!raw) return;
+    toggleMountModal(false);
+    bridge.send('open_url', { url: raw });
+    showOsd(t('osd.connecting', { target: trackShortName(raw) }));
   }
 
-  function stopTorrent() {
-    toggleTorrentPicker(false);
-    state.torrent.active = false;
-    state.torrent.phase = 'idle';
-    state.torrent.files = [];
-    state.torrent.segments = [];
+  if (el.mountBackdrop) {
+    el.mountBackdrop.addEventListener('click', (e) => {
+      if (e.target === el.mountBackdrop) toggleMountModal(false);
+    });
+  }
+  if (el.btnMountClose) el.btnMountClose.addEventListener('click', () => toggleMountModal(false));
+  if (el.btnMountAdd) el.btnMountAdd.addEventListener('click', () => showMountFormView(null));
+  if (el.btnMountUp) el.btnMountUp.addEventListener('click', navigateMountUp);
+  if (el.btnMountRefresh) {
+    el.btnMountRefresh.addEventListener('click', () => {
+      if (state.mount.selectedId) browseMountPath(state.mount.selectedId, state.mount.currentPath);
+    });
+  }
+  if (el.mountFilterInput) {
+    el.mountFilterInput.addEventListener('input', () => {
+      state.mount.entryIndex = 0;
+      renderMountEntries();
+    });
+  }
+  if (el.btnMountQueueFolder) {
+    el.btnMountQueueFolder.addEventListener('click', () => {
+      state.mount.queueFolder = !state.mount.queueFolder;
+      localStorage.setItem('pebble.mountQueueFolder', state.mount.queueFolder ? '1' : '0');
+      el.btnMountQueueFolder.classList.toggle('active', state.mount.queueFolder);
+    });
+  }
+  if (el.btnMountUrlGo) el.btnMountUrlGo.addEventListener('click', submitDirectStreamUrl);
+  if (el.mountProtoTabs) {
+    el.mountProtoTabs.querySelectorAll('.mount-proto-btn').forEach((btn) => {
+      btn.addEventListener('click', () => updateFormProtocolFields(btn.dataset.proto || 'webdav'));
+    });
+  }
+  if (el.btnMfTest) el.btnMfTest.addEventListener('click', testMountForm);
+  if (el.btnMfCancel) el.btnMfCancel.addEventListener('click', showMountBrowserView);
+  if (el.btnMfSave) el.btnMfSave.addEventListener('click', saveMountForm);
+
+  bridge.on('mount_list', (msg) => {
+    state.mount.mounts = Array.isArray(msg.mounts) ? msg.mounts : [];
+    renderMountList();
+  });
+
+  bridge.on('mount_saved', (msg) => {
+    if (msg.id) {
+      selectMount(msg.id, '/');
+    } else {
+      showMountBrowserView();
+    }
+  });
+
+  bridge.on('mount_test_result', (msg) => {
+    if (msg.requestId && msg.requestId !== state.mount.activeTestReqId) return;
+    if (!el.mfTestStatus) return;
+    el.mfTestStatus.hidden = false;
+    if (msg.ok) {
+      el.mfTestStatus.className = 'mount-test-status ok';
+      el.mfTestStatus.textContent = t('mount.testOk', {
+        ms: Number(msg.latencyMs) || 0,
+        count: Number(msg.entryCount) || 0
+      });
+    } else {
+      el.mfTestStatus.className = 'mount-test-status err';
+      el.mfTestStatus.textContent = t('mount.testFail', { err: msg.error || 'Unknown error' });
+    }
+  });
+
+  bridge.on('mount_browse_result', (msg) => {
+    if (msg.requestId && msg.requestId !== state.mount.activeReqId) return;
+    state.mount.loading = false;
+    state.mount.currentPath = msg.path || '/';
+    state.mount.subtitleCount = Number(msg.subtitleCount) || 0;
+    if (msg.ok) {
+      state.mount.error = '';
+      state.mount.entries = Array.isArray(msg.entries) ? msg.entries : [];
+    } else {
+      state.mount.error = msg.error || 'Failed to list directory';
+      state.mount.entries = [];
+    }
+    renderMountBrowser();
+  });
+
+  function stopPlayback() {
+    if (!state.hasMedia) return;
+    if (state.usingLocalVideo) {
+      el.localVideo.pause();
+      el.localVideo.removeAttribute('src');
+      el.localVideo.load();
+      state.usingLocalVideo = false;
+      el.body.classList.remove('has-local-video');
+    }
     state.hasMedia = false;
     state.playing = false;
     state.currentTime = 0;
     state.duration = 0;
-    el.body.classList.remove('torrent-active', 'torrent-busy', 'torrent-complete', 'torrent-error');
+    state.buffered = 0;
+    state.chapters = [];
+    state.subtitles = [];
+    state.audioTracks = [];
+    state.abMode = 'none';
+    state.abA = null;
+    state.abB = null;
+    if (el.hdrLabel) el.hdrLabel.textContent = 'SDR';
+    renderChapters();
+    renderBufferedBar();
     syncUi();
-    bridge.send('torrent_stop');
+    wakeUi();
+    bridge.send('stop_playback');
     bridge.syncHitRects();
-    showOsd(t('osd.torrentStopped'));
+    showOsd(t('osd.stopped'));
   }
-
-  function updateTorrentStatusUi() {
-    const tr = state.torrent;
-    const isBusy = tr.active && (tr.phase === 'metadata' || tr.phase === 'choosing' || tr.phase === 'buffering');
-    const isComplete = tr.active && tr.phase === 'seeding';
-    const isErr = tr.active && tr.phase === 'error';
-
-    el.body.classList.toggle('torrent-active', Boolean(tr.active));
-    el.body.classList.toggle('torrent-busy', isBusy);
-    el.body.classList.toggle('torrent-complete', isComplete);
-    el.body.classList.toggle('torrent-error', isErr);
-
-    if (el.btnTorrentFiles) {
-      el.btnTorrentFiles.hidden = !(tr.active && tr.videoCount > 1);
-    }
-
-    if (el.torrentStatusText && tr.active) {
-      const pct = Number.isFinite(tr.progress) ? `${tr.progress.toFixed(1)}%` : '0%';
-      const spd = formatSpeed(tr.downloadRate);
-      if (tr.phase === 'metadata') {
-        el.torrentStatusText.textContent = `${t('torrent.resolving')} · ${tr.peers} Peers`;
-      } else if (tr.phase === 'choosing') {
-        el.torrentStatusText.textContent = `${t('torrent.choosing')} (${tr.videoCount})`;
-      } else if (tr.phase === 'buffering') {
-        el.torrentStatusText.textContent = `${t('torrent.buffering')} · ${spd} · ${tr.peers} Peers`;
-      } else if (tr.phase === 'seeding') {
-        el.torrentStatusText.textContent = `${t('torrent.seeding')} · 100%`;
-      } else if (tr.phase === 'error') {
-        el.torrentStatusText.textContent = tr.error || t('torrent.error');
-      } else {
-        el.torrentStatusText.textContent = `${t('torrent.streaming')} · ↓ ${spd} · ${tr.peers} Peers · ${pct}`;
-      }
-    }
-    bridge.syncHitRects();
-  }
-
-  if (el.btnTorrentFiles) {
-    el.btnTorrentFiles.addEventListener('click', () => toggleTorrentPicker(true));
-  }
-  if (el.btnTorrentStop) {
-    el.btnTorrentStop.addEventListener('click', stopTorrent);
-  }
-  if (el.torrentBackdrop) {
-    el.torrentBackdrop.addEventListener('click', (e) => {
-      if (e.target === el.torrentBackdrop) toggleTorrentPicker(false);
-    });
-  }
-
-  bridge.on('torrent_files_ready', (msg) => {
-    state.torrent.title = msg.title || '';
-    state.torrent.subtitleCount = Number(msg.subtitleCount) || 0;
-    state.torrent.files = Array.isArray(msg.files) ? msg.files : [];
-    state.torrent.videoCount = state.torrent.files.length;
-    if (state.torrent.files.length > 1) {
-      toggleTorrentPicker(true);
-    }
-  });
-
-  bridge.on('torrent_status', (msg) => {
-    state.torrent.active = Boolean(msg.active);
-    state.torrent.phase = msg.phase || 'idle';
-    if (msg.title !== undefined) state.torrent.title = msg.title;
-    state.torrent.downloadRate = Number(msg.downloadRate) || 0;
-    state.torrent.peers = Number(msg.peers) || 0;
-    state.torrent.seeds = Number(msg.seeds) || 0;
-    state.torrent.progress = Number(msg.progress) || 0;
-    if (msg.videoCount !== undefined) state.torrent.videoCount = Number(msg.videoCount) || 0;
-    if (msg.activeFileIndex !== undefined) state.torrent.activeFileIndex = Number(msg.activeFileIndex);
-    state.torrent.segments = Array.isArray(msg.segments) ? msg.segments : [];
-    state.torrent.error = msg.error || '';
-    updateTorrentStatusUi();
-    syncUi();
-  });
 
   bridge.on('drag_state', (msg) => {
     el.dropOverlay.classList.toggle('visible', Boolean(msg.active));

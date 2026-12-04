@@ -106,3 +106,9 @@ cmake --build --preset msvc-release
 ```
 
 编译产物位于 `build/release/`（分发时仅需携带 `pebblemedia.exe`、`libmpv-2.dll`、`WebView2Loader.dll` 与 `ui/` 目录）。
+
+---
+
+## 开源协议
+
+本项目基于 [Apache License 2.0](LICENSE) 开源。

@@ -107,3 +107,9 @@ cmake --build --preset msvc-release
 ```
 
 The standalone runtime output will be generated under `build/release/` (`pebblemedia.exe`, `libmpv-2.dll`, `WebView2Loader.dll`, and `ui/`).
+
+---
+
+## License
+
+This project is licensed under the [Apache License 2.0](LICENSE).

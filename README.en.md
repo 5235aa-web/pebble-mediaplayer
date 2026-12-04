@@ -40,7 +40,7 @@
 
 No installer or complex setup required:
 
-1. Head over to the **[Releases](../../releases)** page and download the latest compressed archive (`.zip` / `.7z`).
+1. Head over to the **[Releases](../../releases)** page and download the latest compressed archive.
 2. Extract the archive to any folder you like.
 3. Double-click **`pebblemedia.exe`** to launch!
 

@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pebble — 现代极简影院播放器</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body class="ui-visible" data-mode="night" data-accent="gold">
+  <!-- Standalone Browser Preview Stage (hidden automatically in WebView2 host) -->
+  <div id="stage-simulator" class="stage-simulator" aria-hidden="true">
+    <canvas id="cinema-canvas"></canvas>
+    <video id="local-video" playsinline></video>
+    <div class="stage-vignette"></div>
+  </div>
+
+  <!-- Standalone Browser Preview Subtitles (libmpv renders native subtitles in WebView2 host) -->
+  <div id="subtitle-layer" class="subtitle-layer pass-through">
+    <div class="subtitle-cue" id="subtitle-cue">
+      <span class="sub-primary">All those moments will be lost in time, like tears in rain.</span>
+      <span class="sub-secondary">所有这些瞬间终将消逝在时间里，就像雨中的泪水。</span>
+    </div>
+  </div>
+
+  <!-- Center Play/Pause Ripple & OSD Feedback -->
+  <div id="center-feedback" class="center-feedback pass-through" aria-hidden="true">
+    <div id="play-burst" class="play-burst">
+      <svg class="burst-icon burst-play" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M8.5 5.6c0-.8.9-1.3 1.6-.9l9.7 6.4c.6.4.6 1.4 0 1.8l-9.7 6.4c-.7.4-1.6-.1-1.6-.9V5.6z"/>
+      </svg>
+      <svg class="burst-icon burst-pause" viewBox="0 0 24 24" fill="currentColor">
+        <rect x="6.5" y="5" width="4" height="14" rx="1.6"/>
+        <rect x="13.5" y="5" width="4" height="14" rx="1.6"/>
+      </svg>
+    </div>
+
+    <div id="osd-pill" class="osd-pill">
+      <span id="osd-icon" class="osd-icon"></span>
+      <span id="osd-text" class="osd-text"></span>
+    </div>
+  </div>
+
+  <!-- Transparent WebView2 HUD Overlay -->
+  <main id="hud-root" class="hud-root pass-through" data-hittest-label="">
+
+    <!-- Idle Cue (only shown in WebView2 host before media is loaded) -->
+    <div id="idle-stage-cue" class="idle-stage-cue pass-through" aria-hidden="true">
+      <div class="idle-pill">
+        <span class="pebble-stone"></span>
+        <span data-i18n="idle.title">拖放视频文件到窗口，或按 Ctrl+O 打开</span>
+      </div>
+    </div>
+
+    <!-- Top Floating Island -->
+    <header class="top-island-row pass-through">
+      <div class="top-media-pill interactive" id="media-pill">
+        <button class="pebble-mark" id="btn-palette-open" data-tips="命令面板" data-i18n-tip="tip.palette" data-tip-kbd="Ctrl+K" data-i18n-aria="aria.palette" aria-label="命令面板">
+          <span class="pebble-stone"></span>
+        </button>
+
+        <div class="media-meta">
+          <div class="media-title-row">
+            <span class="media-title" id="media-title">Blade.Runner.2049.2160p.UHD.HDR10.mkv</span>
+          </div>
+          <div class="media-sub-row">
+            <span class="media-chapter" id="media-chapter">Ch.04 · Tears in Rain</span>
+          </div>
+        </div>
+
+        <button class="hdr-badge interactive" id="btn-telemetry" data-tips="光学遥测" data-i18n-tip="tip.telemetry" data-tip-kbd="Tab">
+          <span class="hdr-dot"></span>
+          <span class="hdr-label" id="hdr-label">4K · HDR10</span>
+        </button>
+      </div>
+
+      <div class="top-actions-group pass-through">
+        <!-- Standalone Preview Tools (hidden automatically in WebView2 host) -->
+        <div class="draft-tools interactive">
+          <button class="draft-chip" id="btn-scene" data-i18n="draft.scene" data-tips="切换场景" data-i18n-tip="tip.scene">场景</button>
+          <button class="draft-chip" id="btn-hittest" data-i18n="draft.hittest" data-tips="穿透热区" data-i18n-tip="tip.hittest">穿透热区</button>
+          <label class="draft-chip" data-tips="选择本地视频" data-i18n-tip="tip.localVideo">
+            <span data-i18n="draft.localVideo">本地视频</span>
+            <input type="file" id="file-picker" accept="video/*" hidden />
+          </label>
+        </div>
+
+        <!-- Day/Night, Accent Theme & Language Capsule -->
+        <div class="appearance-anchor pass-through">
+          <div class="appearance-capsule interactive" role="group" data-i18n-aria="aria.appearance" aria-label="外观与语言">
+            <button class="win-btn mode-toggle" id="btn-mode" data-tips="夜间 / 白天模式" data-i18n-tip="tip.mode" data-tip-kbd="D" data-i18n-aria="aria.mode" aria-label="切换夜间 / 白天模式">
+              <svg class="icon-moon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12.8 9.8A5.2 5.2 0 0 1 6.2 3.2a5.2 5.2 0 1 0 6.6 6.6Z"/>
+              </svg>
+              <svg class="icon-sun" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">
+                <circle cx="8" cy="8" r="2.6"/>
+                <path d="M8 2.1v1.2M8 12.7v1.2M2.1 8h1.2M12.7 8h1.2M3.8 3.8l.9.9M11.3 11.3l.9.9M12.2 3.8l-.9.9M4.7 11.3l-.9.9"/>
+              </svg>
+            </button>
+
+            <button class="theme-trigger" id="btn-theme" data-tips="主题色" data-i18n-tip="tip.theme" data-tip-kbd="G" data-i18n-aria="aria.theme" aria-label="选择主题色">
+              <span class="theme-orb"></span>
+            </button>
+
+            <button class="win-btn lang-toggle mono" id="btn-lang" data-tips="切换语言 (中 / EN)" data-i18n-tip="tip.lang" data-i18n-aria="aria.lang" aria-label="切换语言">中</button>
+          </div>
+
+          <aside class="theme-studio interactive" id="theme-studio" aria-hidden="true">
+            <div class="mode-segmented" role="radiogroup" data-i18n-aria="aria.modeGroup" aria-label="夜间 / 白天模式">
+              <button class="mode-seg-btn active" data-mode-choice="night">
+                <span class="seg-dot seg-night"></span>
+                <span data-i18n="theme.night">夜间</span>
+              </button>
+              <button class="mode-seg-btn" data-mode-choice="day">
+                <span class="seg-dot seg-day"></span>
+                <span data-i18n="theme.day">白天</span>
+              </button>
+            </div>
+
+            <div class="swatch-row" role="radiogroup" data-i18n-aria="aria.accentGroup" aria-label="主题色">
+              <button class="swatch-dot active" data-accent-choice="gold" style="--gem: #dfa043;" aria-label="Gold"></button>
+              <button class="swatch-dot" data-accent-choice="green" style="--gem: #3E6B2F;" aria-label="Green"></button>
+              <button class="swatch-dot" data-accent-choice="rose" style="--gem: #B0446B;" aria-label="Rose"></button>
+              <button class="swatch-dot" data-accent-choice="cobalt" style="--gem: #2F5FA8;" aria-label="Cobalt"></button>
+              <button class="swatch-dot" data-accent-choice="slate" style="--gem: #6B7A8F;" aria-label="Slate"></button>
+            </div>
+          </aside>
+        </div>
+
+        <!-- Window Controls -->
+        <div class="window-controls interactive" role="group" data-i18n-aria="aria.windowControls" aria-label="窗口控制">
+          <button class="win-btn" id="btn-pin" data-tips="置顶窗口" data-i18n-tip="tip.pin" data-tip-kbd="T">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9.8 2.5L13.5 6.2L11.2 8.5L11.8 11.4L8 7.6L4.6 11L5 8L2.5 5.5L5.4 4.9L9.8 2.5Z"/>
+              <path d="M5.5 10.5L2.5 13.5"/>
+            </svg>
+          </button>
+          <button class="win-btn" id="btn-min" data-tips="最小化" data-i18n-tip="tip.min">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">
+              <path d="M3.5 8.5H12.5"/>
+            </svg>
+          </button>
+          <button class="win-btn btn-max" id="btn-max" data-tips="最大化 / 还原" data-i18n-tip="tip.max">
+            <svg class="icon-max" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round">
+              <rect x="3.5" y="3.5" width="9" height="9" rx="2"/>
+            </svg>
+            <svg class="icon-restore" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round">
+              <rect x="3" y="5" width="7.5" height="7.5" rx="1.6"/>
+              <path d="M5.5 5V3.8A1.3 1.3 0 0 1 6.8 2.5h5.4a1.3 1.3 0 0 1 1.3 1.3v5.4a1.3 1.3 0 0 1-1.3 1.3H11"/>
+            </svg>
+          </button>
+          <button class="win-btn win-close" id="btn-close" data-tips="关闭" data-i18n-tip="tip.close">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+              <path d="M4.2 4.2L11.8 11.8M11.8 4.2L4.2 11.8"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Optical Telemetry Card -->
+    <aside class="telemetry-card interactive" id="telemetry-card" aria-hidden="true">
+      <div class="telemetry-header">
+        <span class="telemetry-title" data-i18n="telemetry.title">OPTICAL TELEMETRY</span>
+        <span class="telemetry-engine">libmpv · gpu-next</span>
+      </div>
+      <div class="telemetry-grid">
+        <div class="tele-item">
+          <span class="tele-k" data-i18n="telemetry.decoder">解码器</span>
+          <span class="tele-v accent" id="tele-decoder">D3D11VA Zero-Copy</span>
+        </div>
+        <div class="tele-item">
+          <span class="tele-k" data-i18n="telemetry.stream">视频流</span>
+          <span class="tele-v" id="tele-stream">HEVC Main10 · 3840×1600</span>
+        </div>
+        <div class="tele-item">
+          <span class="tele-k" data-i18n="telemetry.colorSpace">色彩空间</span>
+          <span class="tele-v" id="tele-colorspace">BT.2020 · PQ (G2084)</span>
+        </div>
+        <div class="tele-item">
+          <span class="tele-k" data-i18n="telemetry.toneMap">色调映射</span>
+          <span class="tele-v" id="tele-tonemap">libplacebo · spline</span>
+        </div>
+        <div class="tele-item">
+          <span class="tele-k" data-i18n="telemetry.fps">帧率</span>
+          <span class="tele-v mono" id="tele-fps">23.976 fps · 0 丢帧</span>
+        </div>
+        <div class="tele-item">
+          <span class="tele-k" data-i18n="telemetry.audio">音频</span>
+          <span class="tele-v" id="tele-audio">TrueHD Atmos 7.1 → WASAPI</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Kinetic Pebble Dock -->
+    <section class="dock-zone pass-through">
+      <div class="popover-panel interactive" id="track-popover" aria-hidden="true">
+        <div class="popover-tabs">
+          <button class="pop-tab active" data-tab="sub" data-i18n="tab.sub">字幕</button>
+          <button class="pop-tab" data-tab="audio" data-i18n="tab.audio">音轨</button>
+          <button class="pop-tab" data-tab="video" data-i18n="tab.video">画质</button>
+          <button class="pop-tab" data-tab="hdr" data-i18n="tab.hdr">色彩</button>
+        </div>
+        <div class="popover-body" id="popover-body"></div>
+      </div>
+
+      <div class="pebble-dock interactive" id="pebble-dock">
+        <div class="scrub-preview" id="scrub-preview" aria-hidden="true">
+          <div class="scrub-thumb-wrap">
+            <canvas id="scrub-canvas" width="208" height="117"></canvas>
+            <span class="scrub-chapter" id="scrub-chapter">Tears in Rain</span>
+          </div>
+          <div class="scrub-time-pill">
+            <span id="scrub-time" class="mono">00:42:18</span>
+            <span class="scrub-chapter-inline" id="scrub-chapter-inline"></span>
+          </div>
+        </div>
+
+        <div class="timeline-shell" id="timeline-shell" role="slider" data-i18n-aria="aria.timeline" aria-label="播放进度" tabindex="0">
+          <div class="timeline-track">
+            <div class="timeline-buffered" id="timeline-buffered"></div>
+            <div class="timeline-progress" id="timeline-progress">
+              <span class="timeline-glow-tip"></span>
+            </div>
+            <div class="timeline-hover-ghost" id="timeline-hover-ghost"></div>
+            <div class="timeline-chapters" id="timeline-chapters"></div>
+            <div class="timeline-ab-range" id="timeline-ab-range"></div>
+          </div>
+          <div class="timeline-thumb" id="timeline-thumb"></div>
+        </div>
+
+        <div class="dock-controls">
+          <div class="dock-group dock-left">
+            <button class="ctrl-btn ctrl-play" id="btn-play" data-tips="播放 / 暂停" data-i18n-tip="tip.play" data-tip-kbd="Space" data-i18n-aria="aria.play" aria-label="播放或暂停">
+              <svg class="icon-play" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M8 5.4c0-.8.9-1.3 1.6-.9l10 6.6c.6.4.6 1.4 0 1.8l-10 6.6c-.7.4-1.6-.1-1.6-.9V5.4z"/>
+              </svg>
+              <svg class="icon-pause" viewBox="0 0 24 24" fill="currentColor">
+                <rect x="6" y="5" width="4.2" height="14" rx="1.7"/>
+                <rect x="13.8" y="5" width="4.2" height="14" rx="1.7"/>
+              </svg>
+            </button>
+
+            <button class="ctrl-btn" id="btn-prev" data-tips="快退 10 秒" data-i18n-tip="tip.seekBack" data-tip-kbd="←">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12.5 8L8 12l4.5 4"/>
+                <path d="M17.5 8L13 12l4.5 4"/>
+              </svg>
+            </button>
+
+            <button class="ctrl-btn" id="btn-next" data-tips="快进 10 秒" data-i18n-tip="tip.seekFwd" data-tip-kbd="→">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M6.5 8L11 12l-4.5 4"/>
+                <path d="M11.5 8L16 12l-4.5 4"/>
+              </svg>
+            </button>
+
+            <div class="volume-capsule" id="volume-capsule">
+              <button class="ctrl-btn" id="btn-mute" data-tips="静音" data-i18n-tip="tip.mute" data-tip-kbd="M" data-i18n-aria="aria.mute" aria-label="静音">
+                <svg class="vol-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M11 5.5L6.8 9H3.8a1 1 0 0 0-1 1v4a1 1 0 0 0 1 1h3L11 18.5V5.5Z"/>
+                  <path class="vol-wave-1" d="M15.2 9.2a4.2 4.2 0 0 1 0 5.6"/>
+                  <path class="vol-wave-2" d="M18 6.8a7.6 7.6 0 0 1 0 10.4"/>
+                  <path class="vol-mute-x" d="M15.5 9.5L20 14M20 9.5L15.5 14"/>
+                </svg>
+              </button>
+              <div class="volume-slider-collapse">
+                <div class="volume-slider-inner">
+                  <div class="volume-track" id="volume-track" role="slider" data-i18n-aria="aria.volume" aria-label="音量" data-tips="音量" data-i18n-tip="tip.volume">
+                    <div class="volume-fill" id="volume-fill"></div>
+                  </div>
+                  <span class="volume-val mono" id="volume-val">100</span>
+                </div>
+              </div>
+            </div>
+
+            <button class="ctrl-btn" id="btn-boost" data-tips="音量增强" data-i18n-tip="tip.boost" data-tip-kbd="B" data-i18n-aria="aria.boost" aria-label="音量增强">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4.5 14v-4M8 16.5v-9M11.5 19V5M15 15.5v-7M19 12h3M20.5 10.5v3"/>
+              </svg>
+            </button>
+
+            <button class="time-readout mono" id="btn-time-mode" data-tips="切换剩余时长" data-i18n-tip="tip.timeMode">
+              <span id="time-current">00:42:18</span>
+              <span class="time-sep">/</span>
+              <span id="time-total" class="time-muted">02:43:12</span>
+            </button>
+          </div>
+
+          <div class="dock-group dock-right">
+            <button class="pill-chip mono" id="btn-speed" data-tips="倍速 (点击或滚轮)" data-i18n-tip="tip.speed">1.0×</button>
+
+            <button class="pill-chip" id="btn-ab" data-tips="A-B 循环" data-i18n-tip="tip.ab" data-tip-kbd="L">
+              <span class="ab-label" id="ab-label">A-B</span>
+            </button>
+
+            <button class="ctrl-btn" id="btn-tracks" data-tips="字幕 · 音轨 · 色彩" data-i18n-tip="tip.tracks">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="5" width="18" height="14" rx="3.2"/>
+                <path d="M7.5 13.5h3.5M13.5 13.5h3M7.5 10h9"/>
+              </svg>
+            </button>
+
+            <button class="ctrl-btn" id="btn-playlist" data-tips="播放队列" data-i18n-tip="tip.playlist" data-tip-kbd="P">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round">
+                <path d="M4.5 7h11M4.5 12h11M4.5 17h7.5"/>
+                <circle cx="18.2" cy="16.5" r="2.2"/>
+              </svg>
+            </button>
+
+            <button class="ctrl-btn btn-fullscreen" id="btn-fullscreen" data-tips="全屏" data-i18n-tip="tip.fullscreen" data-tip-kbd="F">
+              <svg class="icon-fs-enter" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4.5 9V5.8A1.3 1.3 0 0 1 5.8 4.5H9M15 4.5h3.2a1.3 1.3 0 0 1 1.3 1.3V9M19.5 15v3.2a1.3 1.3 0 0 1-1.3 1.3H15M9 19.5H5.8a1.3 1.3 0 0 1-1.3-1.3V15"/>
+              </svg>
+              <svg class="icon-fs-exit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M9 4.5v3.2A1.3 1.3 0 0 1 7.7 9H4.5M15 4.5v3.2A1.3 1.3 0 0 0 16.3 9h3.2M19.5 15h-3.2A1.3 1.3 0 0 0 15 16.3v3.2M4.5 15h3.2A1.3 1.3 0 0 1 9 16.3v3.2"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Ambient Edge Progress Thread -->
+    <div class="ambient-edge-thread pass-through" aria-hidden="true">
+      <div class="ambient-edge-fill" id="ambient-edge-fill"></div>
+    </div>
+
+    <!-- Playlist Drawer -->
+    <aside class="playlist-drawer interactive" id="playlist-drawer" aria-hidden="true">
+      <div class="drawer-header">
+        <h2 class="drawer-title" data-i18n="playlist.title">播放队列</h2>
+        <div class="drawer-actions">
+          <button class="pop-chip active" id="btn-remember-pos" data-i18n="playlist.resume" data-tips="记忆播放进度" data-i18n-tip="tip.rememberPos">记忆播放</button>
+          <button class="ctrl-btn small" id="btn-clear-playlist" data-tips="清空列表" data-i18n-tip="tip.clearPlaylist" data-i18n-aria="tip.clearPlaylist" aria-label="清空列表">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M2.8 4.2h10.4M6 4.2V3a.8.8 0 0 1 .8-.8h2.4a.8.8 0 0 1 .8.8v1.2M4.5 4.2l.6 8.2a1 1 0 0 0 1 .9h3.8a1 1 0 0 0 1-.9l.6-8.2"/>
+            </svg>
+          </button>
+          <button class="ctrl-btn small" id="btn-close-playlist" data-tips="关闭" data-i18n-tip="tip.closePlaylist" data-i18n-aria="tip.closePlaylist" aria-label="关闭">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+              <path d="M4 4l8 8M12 4l-8 8"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+      <ul class="playlist-items" id="playlist-items"></ul>
+    </aside>
+
+    <!-- Command Palette (Ctrl+K) -->
+    <div class="palette-backdrop pass-through" id="palette-backdrop" aria-hidden="true">
+      <div class="command-palette interactive" id="command-palette" role="dialog" data-i18n-aria="aria.palette" aria-label="命令面板">
+        <div class="palette-search-row">
+          <svg class="palette-search-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6">
+            <circle cx="9" cy="9" r="5.5"/>
+            <path d="M13.5 13.5L17 17" stroke-linecap="round"/>
+          </svg>
+          <input id="palette-input" type="text" data-i18n-placeholder="palette.placeholder" placeholder="搜索命令、章节或快捷键..." autocomplete="off" />
+          <kbd class="kbd-chip">ESC</kbd>
+        </div>
+        <ul class="palette-list" id="palette-list"></ul>
+      </div>
+    </div>
+
+    <!-- Global Unified data-tips Tooltip -->
+    <div id="pebble-tip" class="pebble-tip pass-through" data-placement="top" role="tooltip" aria-hidden="true">
+      <span class="tip-beacon"></span>
+      <span class="tip-label" id="pebble-tip-label"></span>
+      <kbd class="tip-kbd" id="pebble-tip-kbd"></kbd>
+      <span class="tip-pointer" aria-hidden="true"></span>
+    </div>
+
+    <!-- Drop File Overlay -->
+    <div class="drop-overlay pass-through" id="drop-overlay" aria-hidden="true">
+      <div class="drop-card">
+        <div class="drop-ring"></div>
+        <p class="drop-title" data-i18n="drop.title">松开以载入影片</p>
+        <p class="drop-sub">MP4 · WebM · MKV</p>
+      </div>
+    </div>
+  </main>
+
+  <script src="js/i18n.js" defer></script>
+  <script src="js/bridge.js" defer></script>
+  <script src="js/app.js" defer></script>
+</body>
+</html>

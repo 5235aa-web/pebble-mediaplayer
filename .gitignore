@@ -1,0 +1,49 @@
+# Build & CMake artifacts
+/build/
+/out/
+/dist/
+/install/
+CMakeUserPresets.json
+.ninja_deps
+.ninja_log
+compile_commands.json
+
+# Compiler & linker intermediates
+*.obj
+*.res
+*.pdb
+*.ilk
+*.exp
+*.idb
+*.tlog
+*.lastbuildstate
+
+# IDE & Editor
+.vs/
+.vscode/
+.idea/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+*.swp
+*.swo
+*~
+
+# Runtime & local debug output
+*.log
+*.dmp
+/screenshots/
+*.WebView2/
+/vcpkg_installed/
+
+# OS & Python cache
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+.DS_Store
+__pycache__/
+*.py[cod]
+
+# Large third-party runtime binaries (exceeds GitHub 100 MB limit)
+third_party/libmpv/libmpv-2.dll
